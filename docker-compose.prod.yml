@@ -27,7 +27,7 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U educonnect -d educonnect"]
+      test: [ "CMD-SHELL", "pg_isready -U educonnect -d educonnect" ]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -38,7 +38,7 @@ services:
     volumes:
       - redis_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: [ "CMD", "redis-cli", "ping" ]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -47,9 +47,11 @@ services:
     build:
       context: ./backend
     restart: unless-stopped
-    env_file: ./backend/.env          # secrets live here on the VM (never in git)
+    env_file: ./backend/.env # secrets live here on the VM (never in git)
     environment:
       <<: *backend-env
+    # Trust Caddy's X-Forwarded-For so per-IP rate limits see the real visitor, not Caddy.
+    command: python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips "*" --no-server-header
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
