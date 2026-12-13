@@ -1,0 +1,118 @@
+# Production stack for ONE small VM (Azure B2ms, Ubuntu 22.04).
+# Public traffic enters only through Caddy (80/443, automatic HTTPS).
+# The site and the API share one origin (https://DOMAIN), so CORS is not needed;
+# if your backend/.env asks for CORS_ORIGINS anyway, set it to https://<your DOMAIN> there.
+# Run:  docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
+x-backend-env: &backend-env
+  DATABASE_URL: postgresql+asyncpg://educonnect:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.prod}@postgres:5432/educonnect
+  REDIS_URL: redis://redis:6379/0
+  CELERY_BROKER_URL: redis://redis:6379/2
+  RATE_LIMIT_STORAGE_URI: redis://redis:6379/1
+  STORAGE_DIR: /app/storage
+  PIPER_VOICES_DIR: /app/voices
+  TTS_CACHE_DIR: /app/tts_cache
+  AUDIOBOOK_AUDIO_DIR: /app/storage/audiobooks
+  WHISPER_CACHE_DIR: /app/whisper_cache
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  LOG_FORMAT: ${LOG_FORMAT:-auto}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: educonnect
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: educonnect
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U educonnect -d educonnect"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    env_file: ./backend/.env          # secrets live here on the VM (never in git)
+    environment:
+      <<: *backend-env
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    volumes:
+      - storage_data:/app/storage
+      - audiobook_audio:/app/storage/audiobooks
+      - piper_voices:/app/voices
+      - tts_cache:/app/tts_cache
+      - whisper_cache:/app/whisper_cache
+
+  worker:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    env_file: ./backend/.env
+    environment:
+      <<: *backend-env
+      RUN_MIGRATIONS: "false"
+    command: celery -A app.worker.celery_app worker --loglevel=info --concurrency=2
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck:
+      disable: true
+    volumes:
+      - storage_data:/app/storage
+      - audiobook_audio:/app/storage/audiobooks
+      - piper_voices:/app/voices
+      - tts_cache:/app/tts_cache
+
+  frontend:
+    build:
+      context: ./frontend
+      target: prod
+      args:
+        # Same origin as the site, so no CORS problems and the mic gets HTTPS.
+        VITE_API_BASE_URL: https://${DOMAIN}/api/v1
+        VITE_WS_URL: wss://${DOMAIN}/ws
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - backend
+      - frontend
+
+volumes:
+  postgres_data:
+  redis_data:
+  storage_data:
+  audiobook_audio:
+  piper_voices:
+  tts_cache:
+  whisper_cache:
+  caddy_data:
+  caddy_config:

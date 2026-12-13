@@ -1,6 +1,6 @@
 # Targets: `dev` (Vite dev server, used by docker-compose) and `prod` (static build behind nginx).
 # Requires package-lock.json (created by your first `npm install`).
-FROM node:20-alpine AS base
+FROM node:22-alpine AS base
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci

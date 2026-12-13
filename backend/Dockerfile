@@ -33,7 +33,7 @@ RUN mkdir -p /app/voices && \
 COPY . .
 
 # Writable dirs owned by the app user (tts_cache is NOT under storage)
-RUN mkdir -p /app/storage/audiobooks /app/tts_cache && chown -R app:app /app
+RUN mkdir -p /app/storage/audiobooks /app/tts_cache /app/whisper_cache && chown -R app:app /app
 
 USER app
 
