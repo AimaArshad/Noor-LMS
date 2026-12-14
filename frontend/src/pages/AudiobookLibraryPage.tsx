@@ -49,11 +49,11 @@ export function AudiobookLibraryPage() {
     <div className="mx-auto max-w-3xl space-y-4 py-6">
       <h1 className="text-2xl font-semibold">Audiobooks</h1>
       <p className="text-sm text-muted-foreground">
-        Choose a book to listen to. With voice control on, say for example â€œplay physics 2nd yearâ€.
+        Choose a book to listen to. With voice control on, say for example play physics 2nd year.
       </p>
 
       <ErrorAlert message={error ? getErrorMessage(error) : null} />
-      {isLoading ? <p role="status">Loading audiobooksâ€¦</p> : null}
+      {isLoading ? <p role="status">Loading audiobooks¦</p> : null}
       {data && data.length === 0 ? <p role="status">No audiobooks yet.</p> : null}
 
       <ul className="space-y-3" aria-label="Audiobooks">
