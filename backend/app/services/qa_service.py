@@ -40,10 +40,15 @@ SEARCH_K = 5
 FIRST_SENTENCE_MIN = 25
 SENTENCE_MIN = 60
 
-_PAGES_RE = re.compile(r"\bpages?\s+((?:\d+)(?:\s*(?:,|and|&|to|through|-|–)\s*\d+)*)", re.IGNORECASE)
+_PAGES_RE = re.compile(
+    r"(?:\bpages?|صفحات|صفحے|صفحہ)\s+((?:\d+)(?:\s*(?:,|،|and|&|to|through|-|–|سے|اور|تا)\s*\d+)*)",
+    re.IGNORECASE,
+)
+_URDU_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
 _FIRST_RE = re.compile(
     r"\b(first|earliest)\b.*\b(mention|mentioned|appear|appears|appeared|shown|show|introduced|introduce|"
-    r"seen|time|talk|discussed)\b|\bwhere\b.*\b(start|begin)s?\b",
+    r"seen|time|talk|discussed)\b|\bwhere\b.*\b(start|begin)s?\b"
+    r"|پہلی\s*(?:بار|دفعہ|مرتبہ)|سب\s*سے\s*پہلے",
     re.IGNORECASE,
 )
 _SENTENCE_END_RE = re.compile(r"[.!?۔؟](?:[\"')\]]*)\s")
@@ -57,8 +62,8 @@ _MD_RE = re.compile(r"(\*\*|__|`|^#+\s*|^\s*[-*]\s+)", re.MULTILINE)
 def pages_in_question(question: str) -> list[str]:
     """'pages 3 to 5 and 9' -> ['3', '4', '5', '9'] (printed page labels)."""
     labels: list[str] = []
-    for m in _PAGES_RE.finditer(question):
-        tokens = re.findall(r"\d+|to|through|-|–", m.group(1))
+    for m in _PAGES_RE.finditer(question.translate(_URDU_DIGITS)):
+        tokens = ["to" if t in ("سے", "تا") else t for t in re.findall(r"\d+|to|through|-|–|سے|تا", m.group(1))]
         i = 0
         while i < len(tokens):
             tok = tokens[i]

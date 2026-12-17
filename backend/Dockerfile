@@ -11,10 +11,14 @@ WORKDIR /app
 RUN addgroup --system app && adduser --system --ingroup app app
 
 # System dependencies: espeak-ng (TTS fallback) + ffmpeg (WAV→MP3)
+# + Tesseract with Urdu and English models (reads printed Urdu pages; Apache-2.0)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     espeak-ng \
     ffmpeg \
     curl \
+    tesseract-ocr \
+    tesseract-ocr-urd \
+    tesseract-ocr-eng \
     && rm -rf /var/lib/apt/lists/*
 
 # Install Python dependencies first for better layer caching

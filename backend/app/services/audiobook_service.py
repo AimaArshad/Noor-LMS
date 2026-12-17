@@ -382,6 +382,8 @@ class AudiobookService:
                     error=ab.error,
                     progress_pct=prog_pct,
                     page_count=ab.page_count,
+                    stuck=ab.status in (AudiobookStatus.QUEUED, AudiobookStatus.EXTRACTING,
+                                       AudiobookStatus.SYNTHESIZING) and is_stale(ab.updated_at),
                 )
             )
         return items

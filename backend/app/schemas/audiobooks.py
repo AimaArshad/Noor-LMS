@@ -76,6 +76,9 @@ class AudiobookListItem(BaseModel):
     error: str | None = None
     progress_pct: float | None
     page_count: int | None
+    # True when a build has made no progress for 30 min (e.g. the worker was
+    # stopped): the teacher can press Rebuild again.
+    stuck: bool = False
 
 
 class SectionNode(BaseModel):

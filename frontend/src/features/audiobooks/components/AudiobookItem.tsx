@@ -98,6 +98,9 @@ export function AudiobookItemCard({
   const remove = useDeleteAudiobook(classroomId);
 
   const isBuilding = BUILDING_STATUSES.includes(item.status);
+  // The server marks a build with no progress for 30 min as stuck (e.g. the worker
+  // was stopped) and accepts a rebuild then, so the button is enabled again.
+  const isStuck = isBuilding && "stuck" in item && item.stuck === true;
   const canManage = isTeacher && !isArchived;
   const canPlay = item.status === "ready" || item.status === "synthesizing";
 
@@ -125,7 +128,7 @@ export function AudiobookItemCard({
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={isBuilding || rebuild.isPending}
+                disabled={(isBuilding && !isStuck) || rebuild.isPending}
                 aria-label={`Rebuild ${item.title}`}
                 onClick={() => {
                   onAnnounced(null);

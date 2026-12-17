@@ -17,6 +17,7 @@ e.g. for a cloud model behind an admin switch, without touching callers.
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -24,6 +25,8 @@ from typing import Any, Literal, Protocol
 
 from app.ai.ollama_client import OllamaClient, user_message
 from app.core.config import settings
+
+logger = logging.getLogger("educonnect.ocr")
 
 Legibility = Literal["clear", "partly_unclear", "unreadable"]
 
@@ -77,9 +80,24 @@ Then end with exactly these four lines:
 @@CODE: programming languages of any code on the page, comma separated, or none
 @@PICTURE: one to three sentences describing any picture, diagram, chart, table or comic panel (who appears, what happens, speech-bubble text), or none if the page is only text"""
 
+PICTURE_PROMPT = """Describe only the pictures, diagrams, charts or tables on this page for a blind student, in one to three short sentences. Name the labels written in them. Do not copy the page's paragraphs. If there is no picture or diagram, answer exactly: none"""
+
 FIRST_CHUNK_CHARS = 1     # speak the first finished paragraph straight away
 NEXT_CHUNK_CHARS = 500    # then group paragraphs so speech stays natural
 SOFT_BREAK_CHARS = 700    # split long runs of lines that have no blank line
+
+_SENTENCE_END = ".!?۔؟"
+LONG_LINE_CHARS = 900      # a reply with no line breaks is cut at a sentence end
+# The same 4-150 characters written 6+ times in a row at the end of the reply:
+# the model is stuck repeating itself (happens on dense non-Latin pages).
+_LOOP_RE = re.compile(r"(.{4,150}?)(?:\s*\1){5,}\s*$", re.DOTALL)
+LOOP_MIN_CHARS = 200
+
+
+def is_looping(text: str) -> bool:
+    m = _LOOP_RE.search(text[-1500:])
+    return bool(m and len(m.group(0)) >= LOOP_MIN_CHARS)
+
 
 _TRAILER_RE = re.compile(r"^\s*@@\s*([A-Z_]+)\s*:?\s*(.*)$")
 _FENCE_LINE_RE = re.compile(r"^\s*(```|~~~)\s*([\w+#.-]*)\s*$")
@@ -106,14 +124,38 @@ class PageTextStream:
         self._in_code = False
         self._wrapped: bool | None = None  # None = first line not seen yet
         self._chunks_out = 0
+        self._recent = ""  # tail of the raw reply, for loop detection
+        self.cut_short = False  # True when the reply was stopped (loop or token cap)
 
     # -- feeding --------------------------------------------------------------
     def feed(self, piece: str) -> list[str]:
         self._partial += piece
+        self._recent = (self._recent + piece)[-2000:]
         *lines, self._partial = self._partial.split("\n")
+        if len(self._partial) > LONG_LINE_CHARS and not self._in_code:
+            cut = max(self._partial.rfind(c) for c in _SENTENCE_END)
+            if cut > 0:  # speak what is finished even if the model never breaks the line
+                lines.append(self._partial[: cut + 1])
+                self._partial = self._partial[cut + 1 :].lstrip()
         for line in lines:
             self._line(line)
         return self._take(final=False)
+
+    def looping(self) -> bool:
+        return not self._in_trailer and is_looping(self._recent)
+
+    def stop_loop(self) -> list[str]:
+        """End a reply that is repeating itself: drop the repeats, keep the rest."""
+        self.cut_short = True
+        self._partial = ""
+        kept: list[str] = []
+        for line in self._block:
+            if not kept or line.strip() != kept[-1].strip():
+                kept.append(line)
+        if len(kept) != len(self._block):
+            self._all = self._all[: len(self._all) - len(self._block)] + kept
+            self._block = kept
+        return self.finish()
 
     def finish(self) -> list[str]:
         if self._partial:
@@ -178,7 +220,7 @@ class PageTextStream:
             return
         self._add(line)
         block_len = sum(len(x) for x in self._block)
-        if block_len >= SOFT_BREAK_CHARS and line.rstrip()[-1:] in ".!?":
+        if block_len >= SOFT_BREAK_CHARS and line.rstrip()[-1:] in _SENTENCE_END:
             self._end_block()
 
     def _add(self, line: str) -> None:
@@ -237,6 +279,8 @@ def page_from_stream(stream: PageTextStream, page_index: int, timings: dict[str,
         page_index,
     )
     page.timings = dict(timings or {})
+    if stream.cut_short and page.legibility == "clear":
+        page.legibility = "partly_unclear"  # the end of the page may be missing
     return page
 
 
@@ -257,11 +301,34 @@ class OllamaVisionOcr:
             on_done=stats.update,
             temperature=0.0,
             num_ctx=settings.OLLAMA_NUM_CTX,
+            num_predict=settings.OCR_MAX_TOKENS,
         )
-        for piece in pieces:
+        for written, piece in enumerate(pieces, start=1):
             yield from stream.feed(piece)
-        yield from stream.finish()
+            if written % 16 == 0 and stream.looping():
+                logger.warning("OCR page %d: the model started repeating itself; stopped it", page_index + 1)
+                close = getattr(pieces, "close", None)
+                if close:
+                    close()  # ends the request, so the model is free for the next page
+                yield from stream.stop_loop()
+                break
+        else:
+            yield from stream.finish()
+            if stats.get("done_reason") == "length":
+                stream.cut_short = True
+                logger.warning("OCR page %d hit the %d-token limit", page_index + 1, settings.OCR_MAX_TOKENS)
         yield page_from_stream(stream, page_index, stats)
+
+    def describe_picture(self, image: bytes) -> str:
+        """Only the picture on a page (its text was read another way), in 1-3 sentences."""
+        reply = "".join(self.client.stream_chat(
+            self.model,
+            [user_message(PICTURE_PROMPT, images=[image])],
+            temperature=0.0,
+            num_ctx=settings.OLLAMA_NUM_CTX,
+            num_predict=200,
+        )).strip()
+        return "" if reply.strip().lower().rstrip(".") in ("none", "no", "") else reply
 
     def read_page(self, image: bytes, page_index: int) -> OcrPage:
         result: OcrPage | None = None
@@ -292,5 +359,7 @@ def parse_ocr_response(data: dict[str, Any], page_index: int) -> OcrPage:
 
 
 def get_ocr_provider() -> OcrProvider:
-    """The configured OCR engine (only the local one exists today)."""
-    return OllamaVisionOcr()
+    """The local vision model, with printed Urdu pages routed to Tesseract."""
+    from app.ai.urdu_ocr import wrap_with_urdu
+
+    return wrap_with_urdu(OllamaVisionOcr())

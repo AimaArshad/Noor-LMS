@@ -134,3 +134,48 @@ def test_benchmark_word_comparison() -> None:
     score, diffs = compare("A loop repeats code.", "A loop repeat code.")
     assert score < 100 and diffs == ["repeats  ->  repeat"]
     assert compare("Same words", "same, words")[0] == 100.0
+
+
+# --------------------------------------------------------------------------- #
+# Runaway replies (step 5d)
+# --------------------------------------------------------------------------- #
+def test_repeating_reply_is_detected() -> None:
+    from app.ai.ocr import is_looping
+
+    assert is_looping("پانی کا چکر " + "یہ عمل جاری رہتا ہے۔ " * 12)
+    assert not is_looping("for i in range(3):\n    print(i)\n" * 2)
+    assert not is_looping("A normal paragraph about loops and variables. " * 2)
+
+
+def test_looping_page_is_stopped_and_flagged() -> None:
+    from app.ai.ocr import OcrPage, OllamaVisionOcr
+
+    closed: list[bool] = []
+
+    def endless():
+        try:
+            yield "## عنوان\n\nپانی کا چکر وہ عمل ہے۔\n\n"
+            while True:
+                yield "یہ عمل جاری رہتا ہے۔\n"
+        finally:
+            closed.append(True)
+
+    class Client:
+        def stream_chat(self, *a, **kw):
+            assert kw["num_predict"] > 0
+            return endless()
+
+    out = list(OllamaVisionOcr(client=Client()).stream_page(b"img", 0))
+    page = out[-1]
+    assert isinstance(page, OcrPage) and closed == [True]
+    assert page.legibility == "partly_unclear"
+    assert page.markdown.count("یہ عمل جاری رہتا ہے۔") == 1
+    assert "پانی کا چکر" in page.markdown
+
+
+def test_urdu_text_without_line_breaks_is_spoken_in_parts() -> None:
+    from app.ai.ocr import PageTextStream
+
+    s = PageTextStream()
+    chunks = s.feed("پانی کا چکر ایک قدرتی عمل ہے۔ " * 40)  # ~1200 chars, no newline
+    assert chunks, "a long Urdu line is cut at ۔ and spoken before the page ends"

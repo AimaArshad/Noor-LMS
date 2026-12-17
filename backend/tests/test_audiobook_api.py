@@ -588,3 +588,11 @@ class TestDeleteRebuild:
         # Status should be reset to queued
         assert body["status"] == "queued"
 
+
+
+def test_list_item_marks_stuck_builds() -> None:
+    from app.schemas.audiobooks import AudiobookListItem
+
+    item = AudiobookListItem(id="00000000-0000-0000-0000-000000000001", title="t", classroom_name="c",
+                             status="extracting", progress_pct=None, page_count=4, stuck=True)
+    assert item.stuck is True

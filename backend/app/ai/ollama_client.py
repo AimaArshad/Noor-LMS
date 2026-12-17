@@ -59,11 +59,14 @@ def build_chat_payload(
     json_schema: dict[str, Any] | None = None,
     temperature: float = 0.1,
     num_ctx: int | None = None,
+    num_predict: int | None = None,
 ) -> dict[str, Any]:
     """Build the JSON body for ``POST /api/chat`` (pure; unit-testable)."""
     options: dict[str, Any] = {"temperature": temperature}
     if num_ctx:
         options["num_ctx"] = num_ctx
+    if num_predict:
+        options["num_predict"] = num_predict  # per request; does not reload the model
     options.update(_runner_options())
     payload: dict[str, Any] = {
         "model": model,

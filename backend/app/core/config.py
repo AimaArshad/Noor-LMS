@@ -124,6 +124,12 @@ class Settings(BaseSettings):
     EMBEDDING_THREADS: int = Field(default=2, ge=1, le=32)
     # Load the vision model when the Celery worker starts, so the first upload is not slowed by loading
     OCR_WARM_UP_ON_START: bool = True
+    # Most tokens the model may write for one page. A dense page needs well under
+    # 1500; the cap stops a page that starts repeating itself from running for 30 min.
+    # Printed Urdu pages are read with Tesseract (much more accurate on Urdu than
+    # the vision model); other pages are unaffected. Needs the tesseract packages.
+    URDU_OCR_ENABLED: bool = True
+    OCR_MAX_TOKENS: int = Field(default=2500, ge=256, le=8000)
 
     # ---- Per-IP limits for /auth/* (slowapi syntax, e.g. "10/minute") ----
     AUTH_RATE_LIMIT_REGISTER: str = "5/minute"
