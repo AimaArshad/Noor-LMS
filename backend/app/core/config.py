@@ -91,6 +91,20 @@ class Settings(BaseSettings):
     #: Directory where faster-whisper caches downloaded model files.
     WHISPER_CACHE_DIR: Path = Path("./whisper_cache")
 
+    # ---- AI: local models served by Ollama (handwriting OCR + voice Q&A) ----
+    #: Base URL of the Ollama server (in Docker: http://ollama:11434).
+    OLLAMA_BASE_URL: str = "http://localhost:11434"
+    #: Vision model that reads handwritten/scanned pages and describes images.
+    OCR_MODEL: str = "qwen3-vl:4b-instruct"
+    #: Model that answers questions; the same warm model as OCR by default (saves RAM).
+    QA_MODEL: str = "qwen3-vl:4b-instruct"
+    #: How long Ollama keeps a model loaded: -1 = always (no reload delay), or e.g. "30m".
+    OLLAMA_KEEP_ALIVE: str = "-1"
+    #: Context window (tokens) per request; larger = more passages but more RAM.
+    OLLAMA_NUM_CTX: int = Field(default=8192, gt=0)
+    #: Request timeout; page OCR on a CPU can take a minute or more.
+    OLLAMA_TIMEOUT_SECONDS: float = Field(default=300.0, gt=0)
+
     # ---- Per-IP limits for /auth/* (slowapi syntax, e.g. "10/minute") ----
     AUTH_RATE_LIMIT_REGISTER: str = "5/minute"
     AUTH_RATE_LIMIT_LOGIN: str = "10/minute"
