@@ -33,6 +33,8 @@ class VoiceCommandResponse(BaseModel):
     action: str
     target: VoiceTarget
     speech: str
+    #: For intent "ask": the question to send to POST /audiobooks/{id}/ask.
+    question: str | None = None
 
 
 class TranscribeResponse(BaseModel):

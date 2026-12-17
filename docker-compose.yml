@@ -1,6 +1,10 @@
 services:
   postgres:
-    image: postgres:16-alpine
+    # PostgreSQL 16 + pgvector (vector search for notes Q&A). Same Alpine base as before,
+    # so the existing database volume keeps working.
+    build:
+      context: ./docker/postgres
+    image: noorlms-postgres-pgvector:16
     container_name: educonnect-postgres
     restart: unless-stopped
     environment:
@@ -51,6 +55,10 @@ services:
       TTS_CACHE_DIR: /app/tts_cache
       AUDIOBOOK_AUDIO_DIR: /app/storage/audiobooks
       WHISPER_CACHE_DIR: /app/whisper_cache
+      # Local AI models (handwriting OCR + voice Q&A) served by the ollama service
+      OLLAMA_BASE_URL: http://ollama:11434
+      # Embedding model for voice Q&A search, downloaded once into the (already writable) model volume
+      HF_HOME: /app/whisper_cache/huggingface
       # Structured logging: JSON in production, readable text elsewhere ("auto")
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       LOG_FORMAT: ${LOG_FORMAT:-auto}
@@ -61,6 +69,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      ollama:
+        condition: service_started
     # Dev mode: hot reload. Remove --reload and the ./backend/app mount for production.
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --proxy-headers --no-server-header
     volumes:
@@ -89,6 +99,9 @@ services:
       PIPER_VOICES_DIR: /app/voices
       TTS_CACHE_DIR: /app/tts_cache
       AUDIOBOOK_AUDIO_DIR: /app/storage/audiobooks
+      OLLAMA_BASE_URL: http://ollama:11434
+      # Embedding model for voice Q&A search, downloaded once into the (already writable) model volume
+      HF_HOME: /app/whisper_cache/huggingface
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       LOG_FORMAT: ${LOG_FORMAT:-auto}
       # Skip DB migrations on worker startup — the backend service runs them.
@@ -99,6 +112,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      ollama:
+        condition: service_started
     healthcheck:
       disable: true
     volumes:
@@ -107,6 +122,22 @@ services:
       - piper_voices:/app/voices
       - tts_cache:/app/tts_cache
       - audiobook_audio:/app/storage/audiobooks
+      - whisper_cache:/app/whisper_cache
+
+  ollama:
+    # Local AI engine (offline, free): runs the handwriting-OCR / Q&A model on the CPU.
+    image: ollama/ollama:latest
+    container_name: educonnect-ollama
+    restart: unless-stopped
+    environment:
+      OLLAMA_KEEP_ALIVE: "-1"        # keep models loaded: no reload delay per request
+      OLLAMA_MAX_LOADED_MODELS: "1"  # one model in RAM at a time (16 GB laptop)
+      OLLAMA_NUM_PARALLEL: "1"       # one request at a time; others queue
+      OLLAMA_CONTEXT_LENGTH: "8192"  # same context as the app sends, so the model is never reloaded
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_models:/root/.ollama
 
   frontend:
     build:
@@ -135,3 +166,4 @@ volumes:
   tts_cache:
   audiobook_audio:
   whisper_cache:
+  ollama_models:

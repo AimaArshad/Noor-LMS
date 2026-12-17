@@ -22,6 +22,8 @@ export interface VoiceCommandResponse {
   action: string;
   target: VoiceTarget;
   speech: string;
+  /** For intent "ask": the question to send to POST /audiobooks/{id}/ask. */
+  question?: string | null;
 }
 
 export interface TranscribeResponse {

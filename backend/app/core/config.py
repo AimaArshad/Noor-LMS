@@ -66,6 +66,13 @@ class Settings(BaseSettings):
     PIPER_VOICES_DIR: Path = Path("./voices")
     #: Default Piper voice (file stem, e.g. "en_US-lessac-medium").
     PIPER_DEFAULT_VOICE: str = "en_US-lessac-medium"
+    #: Offline Urdu voice (Matcha + Vocos ONNX). Text in Urdu script is spoken with it,
+    #: English runs in the same sentence keep the Piper voice. Download once with
+    #: `python -m app.ai.download_urdu_voice`.
+    URDU_TTS_ENABLED: bool = True
+    URDU_TTS_DIR: Path = Path("./voices/urdu")
+    #: Speaking pace of the Urdu voice: 1.0 = as trained, higher = slower.
+    URDU_TTS_LENGTH_SCALE: float = Field(default=1.0, ge=0.5, le=2.0)
     #: Disk cache directory for synthesised audio (must NOT be under STORAGE_DIR).
     TTS_CACHE_DIR: Path = Path("./tts_cache")
     #: Per-IP rate limit for POST /accessibility/tts (slowapi syntax).
@@ -90,6 +97,39 @@ class Settings(BaseSettings):
     WHISPER_MODEL: str = "base.en"
     #: Directory where faster-whisper caches downloaded model files.
     WHISPER_CACHE_DIR: Path = Path("./whisper_cache")
+
+    # ---- AI: local models served by Ollama (handwriting OCR + voice Q&A) ----
+    #: Base URL of the Ollama server (in Docker: http://ollama:11434).
+    OLLAMA_BASE_URL: str = "http://localhost:11434"
+    #: Vision model that reads handwritten/scanned pages and describes images.
+    OCR_MODEL: str = "qwen3-vl:4b-instruct"
+    #: Model that answers questions; the same warm model as OCR by default (saves RAM).
+    QA_MODEL: str = "qwen3-vl:4b-instruct"
+    #: How long Ollama keeps a model loaded: -1 = always (no reload delay), or e.g. "30m".
+    OLLAMA_KEEP_ALIVE: str = "-1"
+    #: Context window (tokens) per request; larger = more passages but more RAM.
+    OLLAMA_NUM_CTX: int = Field(default=8192, gt=0)
+    #: CPU threads Ollama uses per request; 0 = Ollama's own choice. Try the number of
+    #: physical cores (see app.ai.ocr_benchmark). Sent on every call, so the model is never reloaded.
+    OLLAMA_NUM_THREAD: int = Field(default=0, ge=0, le=64)
+    #: Request timeout; page OCR on a CPU can take a minute or more.
+    OLLAMA_TIMEOUT_SECONDS: float = Field(default=300.0, gt=0)
+    #: Page images are shrunk so the longest side is at most this many pixels before OCR.
+    #: Smaller = faster on a CPU; 1280 keeps phone photos of handwriting readable.
+    OCR_MAX_IMAGE_SIDE: int = Field(default=1280, ge=512, le=4096)
+    #: Safety cap on pages read per upload (handwritten notes are usually short).
+    OCR_MAX_PAGES: int = Field(default=60, gt=0)
+    #: Embedding model for the voice Q&A search index (ONNX on CPU, MIT licence).
+    EMBEDDING_MODEL: str = "intfloat/multilingual-e5-small"
+    EMBEDDING_THREADS: int = Field(default=2, ge=1, le=32)
+    # Load the vision model when the Celery worker starts, so the first upload is not slowed by loading
+    OCR_WARM_UP_ON_START: bool = True
+    # Most tokens the model may write for one page. A dense page needs well under
+    # 1500; the cap stops a page that starts repeating itself from running for 30 min.
+    # Printed Urdu pages are read with Tesseract (much more accurate on Urdu than
+    # the vision model); other pages are unaffected. Needs the tesseract packages.
+    URDU_OCR_ENABLED: bool = True
+    OCR_MAX_TOKENS: int = Field(default=2500, ge=256, le=8000)
 
     # ---- Per-IP limits for /auth/* (slowapi syntax, e.g. "10/minute") ----
     AUTH_RATE_LIMIT_REGISTER: str = "5/minute"

@@ -20,7 +20,12 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from app.services.structure_extraction import ExtractedBook, Page, Section
+from app.services.structure_extraction import (
+    ExtractedBook,
+    Page,
+    Section,
+    heading_prefix,
+)
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -56,8 +61,9 @@ class SegmentDraft:
 
 # End of sentence: .!? followed by whitespace and an uppercase letter or digit,
 # but NOT if the period is part of an abbreviation like "Mr.", "e.g.", "Fig. 2".
+# Urdu has no capitals: its full stop (۔) and question mark (؟) always end a sentence.
 _SENT_SPLIT_RE = re.compile(
-    r"(?<=[.!?])\s+(?=[A-Z\d])"
+    r"(?<=[.!?])\s+(?=[A-Z\d])|(?<=[۔؟])\s+"
 )
 
 # Common abbreviations that should NOT trigger a sentence split
@@ -96,7 +102,7 @@ def _split_sentences(text: str) -> list[str]:
 
 def _make_announcement(section: Section) -> str:
     """Build the spoken announcement for a section heading."""
-    prefix = {1: "Chapter", 2: "Topic", 3: "Sub-topic"}.get(section.level, "Section")
+    prefix = heading_prefix(section.level, section.title)
     num_str = f" {section.number}" if section.number is not None else ""
     return f"{prefix}{num_str}. {section.title}."
 

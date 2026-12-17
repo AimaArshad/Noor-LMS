@@ -43,6 +43,7 @@ from app.schemas.audiobooks import (
     AudiobookManifest,
     PlaybackProgressRead,
     PlaybackProgressUpdate,
+    PassageHit,
     SearchHit,
     SectionNode,
     SegmentInfo,
@@ -57,6 +58,11 @@ AUDIOBOOK_MIMES = {
     "application/pdf",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "text/plain",
+    # Handwritten notes / photos of pages, read with OCR (one image, or a ZIP of page photos)
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "application/zip",
 }
 
 
@@ -165,7 +171,7 @@ class AudiobookService:
         if file.mime_type not in AUDIOBOOK_MIMES:
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_ENTITY,
-                "Only PDF, DOCX and TXT files can be turned into audiobooks",
+                "Only PDF, DOCX, TXT, page photos (JPG, PNG, WEBP) or a ZIP of page photos can be turned into audiobooks",
             )
         return file
 
@@ -376,6 +382,8 @@ class AudiobookService:
                     error=ab.error,
                     progress_pct=prog_pct,
                     page_count=ab.page_count,
+                    stuck=ab.status in (AudiobookStatus.QUEUED, AudiobookStatus.EXTRACTING,
+                                       AudiobookStatus.SYNTHESIZING) and is_stale(ab.updated_at),
                 )
             )
         return items
@@ -451,6 +459,13 @@ class AudiobookService:
         manifest_progress_pct: float | None = None
         if total_segs > 0:
             manifest_progress_pct = round(ready_segs / total_segs * 100, 1)
+        # OCR books add segments page by page, so "ready / known segments" would
+        # jump to 100 % after page 1. Use pages done / total pages while building.
+        if ab.status in (AudiobookStatus.EXTRACTING, AudiobookStatus.SYNTHESIZING) and ab.page_count:
+            pages_with_audio = {s.page_index for s in segments if s.status == SegmentStatus.READY}
+            page_pct = round(len(pages_with_audio) / ab.page_count * 100, 1)
+            if manifest_progress_pct is None or page_pct < manifest_progress_pct:
+                manifest_progress_pct = page_pct
 
         return AudiobookManifest(
             id=ab.id,
@@ -575,6 +590,31 @@ class AudiobookService:
     # ------------------------------------------------------------------ #
     # Search
     # ------------------------------------------------------------------ #
+
+    async def find_passages(
+        self, audiobook_id: uuid.UUID, user: User, q: str, k: int = 5
+    ) -> list[PassageHit]:
+        """Best passages for a question from the voice Q&A index (meaning + exact words)."""
+        from app.services.indexing import search_passages
+
+        ab = await self._get_audiobook(audiobook_id)
+        await self._assert_member(ab, user)
+        if not q.strip():
+            return []
+        hits = await search_passages(self.db, ab.id, q.strip(), k)
+        return [PassageHit(**{f: getattr(h, f) for f in PassageHit.model_fields}) for h in hits]
+
+    async def prepare_answer(self, audiobook_id: uuid.UUID, user: User, question: str):  # noqa: ANN201
+        """Check access and retrieve passages now (while the DB session is open).
+
+        Returns the async event stream for the streaming response.
+        """
+        from app.services.qa_service import answer_events, retrieve
+
+        ab = await self._get_audiobook(audiobook_id)
+        await self._assert_member(ab, user)
+        passages, route = await retrieve(self.db, ab, question.strip())
+        return answer_events(ab.id, question.strip(), passages, route, ab.voice)
 
     async def search(
         self, audiobook_id: uuid.UUID, user: User, q: str

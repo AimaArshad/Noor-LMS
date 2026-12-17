@@ -43,6 +43,17 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     """Startup / shutdown hooks."""
     settings.STORAGE_DIR.mkdir(parents=True, exist_ok=True)
     logger.info("Starting %s v%s [%s]", settings.PROJECT_NAME, settings.VERSION, settings.ENVIRONMENT)
+    if settings.OCR_WARM_UP_ON_START:
+        # Voice Q&A turns each question into a vector here: load that model now, not on the first question.
+        import threading
+
+        from app.ai.embeddings import warm_up_embedder
+
+        threading.Thread(target=warm_up_embedder, name="embedder-warm-up", daemon=True).start()
+
+        from app.ai.urdu_tts import get_urdu_voice
+
+        threading.Thread(target=get_urdu_voice, name="urdu-voice-load", daemon=True).start()
     yield
     await ws_manager.close_all()
     await close_redis()

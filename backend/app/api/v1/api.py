@@ -4,6 +4,7 @@ from fastapi import APIRouter
 
 from app.api.v1.routers import (
     accessibility,
+    ai,
     announcements,
     assignments,
     audiobooks,
@@ -68,3 +69,4 @@ api_router.include_router(audiobooks.classroom_router,
 )
 api_router.include_router(audiobooks.audiobook_router, prefix="/audiobooks", tags=["audiobooks"])
 api_router.include_router(voice.router, prefix="/voice", tags=["voice"])
+api_router.include_router(ai.router, prefix="/ai", tags=["ai"])

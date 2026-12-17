@@ -115,6 +115,15 @@ _INTENT_TABLE: list[tuple[str, re.Pattern[str]]] = [
     # --- navigation ---
     ("where_am_i",   re.compile(r"\b(where am i|current position|where are we|where's this)\b", re.IGNORECASE)),
     ("help",         re.compile(r"^(help|what can (you|i) (say|do)|commands)$", re.IGNORECASE)),
+    # ask: a question about the open book ("what is on page 4?", "explain the code on page 2",
+    # "where is kindness first mentioned?"). Checked before page/chapter navigation so a
+    # question that mentions a page is answered, not treated as "go to page".
+    ("ask", re.compile(
+        r"^(?:(?:ask|question)\b[\s,:]*(?P<question>.+)|(?P<q2>(?:what|why|how|who|whom|whose|when|which|where\s+(?:is|are|was|were|does|do|did)"
+        r"|explain|describe|define|tell\s+me|summari[sz]e|compare|is|are|does"
+        r"|write|list|give\s+me|in\s+which)\b.*))$",
+        re.IGNORECASE,
+    )),
     ("next_chapter", re.compile(r"\b(next chapter|skip chapter|forward chapter)\b", re.IGNORECASE)),
     ("previous_chapter", re.compile(r"\b(previous chapter|last chapter|back chapter|go back a chapter)\b", re.IGNORECASE)),
 
@@ -176,6 +185,7 @@ class Command:
     - go_page:       page (int|None), book (str|None)
     - play_topic:    topic (str), book (str|None), class_hint (str|None)
     - forward/backward: seconds (int) — default 30
+    - ask:           question (str)
     - all others:    empty
     """
 
@@ -222,6 +232,9 @@ def parse_command(text: str) -> Command:
             params["topic"] = (gd.get("topic") or "").strip()
             params["book"] = (gd.get("book") or "").strip() or None
             params["class_hint"] = _extract_class(text)
+
+        elif intent == "ask":
+            params["question"] = (gd.get("question") or gd.get("q2") or "").strip()
 
         elif intent in ("forward", "backward"):
             raw_s = (gd.get("seconds") or "").strip()

@@ -346,6 +346,13 @@ class TTSService:
         if not self.providers:
             raise TTSProviderError("No TTS providers available", transient=False)
 
+        from app.ai.urdu_tts import has_urdu
+
+        if has_urdu(text):
+            mixed = await self._synthesize_mixed(text, voice=voice)
+            if mixed is not None:
+                return mixed
+
         last_error: TTSProviderError | None = None
         for provider in self.providers:
             resolved_voice = provider.resolve_voice(voice)
@@ -366,6 +373,36 @@ class TTSService:
                 continue
 
         raise last_error or TTSProviderError("All TTS providers failed", transient=False)
+
+    async def _synthesize_mixed(self, text: str, *, voice: str | None) -> bytes | None:
+        """Urdu runs with the Urdu voice, English runs with the normal voice, joined into one MP3.
+
+        Returns None when the Urdu voice is not installed (the normal chain is used instead).
+        """
+        from app.ai.urdu_tts import get_urdu_voice, inline_english, join_wavs, pause_after, split_by_script
+
+        urdu = await asyncio.to_thread(get_urdu_voice)
+        if urdu is None:
+            return None
+        english = next((p for p in self.providers if p.name == "piper"), self.providers[0])
+        cache_key = self._cache_key(text, english.resolve_voice(voice), "mixed-ur2")
+        cached = await self._get_cached(cache_key)
+        if cached is not None:
+            return cached
+
+        # Short English words become Urdu script and stay in the Urdu voice's
+        # sentence; only longer English passages switch voice.
+        runs = await asyncio.to_thread(lambda: inline_english(split_by_script(text)))
+        clips: list[bytes] = []
+        for run in runs:
+            if run.lang == "ur":
+                clips.append(await asyncio.to_thread(urdu.synthesize_wav, run.text))
+            else:
+                clips.append(await english.synthesize(run.text, voice=voice))
+        pauses = [pause_after(run.text) for run in runs[:-1]]
+        mp3_bytes = await transcode_to_mp3(join_wavs(clips, pauses_ms=pauses, smooth=True))
+        await self._put_cache(cache_key, mp3_bytes)
+        return mp3_bytes
 
     def list_voices(self) -> list[VoiceInfo]:
         """Aggregate voices from all providers."""

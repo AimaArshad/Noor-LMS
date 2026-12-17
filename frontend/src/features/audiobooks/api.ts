@@ -36,6 +36,8 @@ export interface AudiobookListItem {
   error: string | null;
   progress_pct: number | null;
   page_count: number | null;
+  /** A build with no progress for 30 minutes; Rebuild is allowed again. */
+  stuck?: boolean;
 }
 
 /** Statuses considered "in progress" — drives polling. */

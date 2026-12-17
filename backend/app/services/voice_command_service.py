@@ -226,7 +226,9 @@ async def resolve_voice_command(
                 "go to chapter one, go to page five, "
                 "play topic introduction, "
                 "next chapter, previous chapter, "
-                "where am I, faster, slower."
+                "where am I, faster, slower. "
+                "You can also ask a question about the open book, "
+                "for example: what is on page two, or explain the code on page three."
             ),
         )
 
@@ -236,6 +238,23 @@ async def resolve_voice_command(
             action="none",
             target=VoiceTarget(),
             speech="Sorry, I didn't understand that command. Say 'help' for a list of commands.",
+        )
+
+    if intent == "ask":
+        ab = _best_book_match(None, None, books, audiobook_id)
+        if ab is None or not params.get("question"):
+            return VoiceCommandResponse(
+                intent=intent,
+                action="none",
+                target=VoiceTarget(),
+                speech="Open a book first, then ask your question.",
+            )
+        return VoiceCommandResponse(
+            intent=intent,
+            action="ask",
+            target=VoiceTarget(audiobook_id=ab.id),
+            speech="One moment.",
+            question=params["question"],
         )
 
     # Simple playback intents (no book needed if audiobook_id supplied)

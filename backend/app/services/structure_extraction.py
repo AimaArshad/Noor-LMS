@@ -49,15 +49,41 @@ Chapter number parsing
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass
 from typing import Literal
+
+logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Data classes
 # ---------------------------------------------------------------------------
 
 PAGE_CHAR_CAP = 2000  # maximum characters stored per page
+MIN_TEXT_CHARS_PER_PAGE = 40  # below this average a PDF is treated as scanned (needs OCR)
+# Urdu/Arabic letters (incl. presentation forms). A PDF text layer stores right-to-left
+# script in drawing order or as shaped glyphs, so the extracted words come out scrambled
+# (letters reversed, dots lost). Such pages are read from the page image instead.
+_RTL_SCRIPT_RE = re.compile(r"[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]")
+MIN_RTL_CHARS_FOR_OCR = 20
+
+
+_HEADING_WORDS = {
+    "en": {1: "Chapter", 2: "Topic", 3: "Sub-topic"},
+    "ur": {1: "باب", 2: "عنوان", 3: "ذیلی عنوان"},
+}
+
+
+def heading_prefix(level: int, title: str) -> str:
+    """Spoken word before a heading: "Topic" for English, "عنوان" for an Urdu heading."""
+    lang = "ur" if _RTL_SCRIPT_RE.search(title) else "en"
+    return _HEADING_WORDS[lang].get(level, "حصہ" if lang == "ur" else "Section")
+
+
+def has_rtl_script(texts: list[str]) -> bool:
+    """True when a PDF's text layer holds Urdu/Arabic that would extract scrambled."""
+    return sum(len(_RTL_SCRIPT_RE.findall(t)) for t in texts) >= MIN_RTL_CHARS_FOR_OCR
 TITLE_CHAR_CAP = 80   # maximum characters in a section title
 
 
@@ -310,8 +336,15 @@ def _extract_pdf(data: bytes) -> ExtractedBook:
             raw_texts.append("")
 
     # ---- OCR detection ------------------------------------------------- #
+    # Scanner apps (CamScanner, Adobe Scan, ...) often add a tiny text layer to every
+    # page, e.g. "Scanned with CamScanner". Such pages are "non-empty" but the real
+    # content is only in the image, so also look at how much text a page has on average.
     nonempty = sum(1 for t in raw_texts if t.strip())
-    needs_ocr = nonempty < max(1, n * 0.5)
+    avg_chars = sum(len(t.strip()) for t in raw_texts) / max(n, 1)
+    needs_ocr = nonempty < max(1, n * 0.5) or avg_chars < MIN_TEXT_CHARS_PER_PAGE
+    if has_rtl_script(raw_texts):
+        logger.info("PDF has Urdu/Arabic text; reading its pages from the page images")
+        needs_ocr = True
 
     # ---- Strip headers/footers ---------------------------------------- #
     cleaned_texts = _strip_running_headers(raw_texts)
@@ -633,7 +666,7 @@ def _extract_docx(data: bytes) -> ExtractedBook:
             number = _parse_chapter_number(m.group(1)) if m else None
 
             # Announcement text prefix for TTS
-            prefix = {1: "Chapter", 2: "Topic", 3: "Sub-topic"}.get(level, "Section")
+            prefix = heading_prefix(level, text_raw)
             num_str = f" {number}" if number is not None else ""
             announcement = f"{prefix}{num_str}. {text_raw}."
 
@@ -726,7 +759,7 @@ def _extract_txt(data: bytes) -> ExtractedBook:
                 level=level, number=number, title=title,
                 start_page=page_index, text_offset=page_chars,
             ))
-            ann = f"{'Chapter' if level == 1 else 'Section'}. {title}."
+            ann = f"{heading_prefix(1, title) if level == 1 else heading_prefix(9, title)}. {title}."
             page_buf.append(ann)
             page_chars += len(ann) + 1
         # "Chapter N" headings
@@ -738,7 +771,7 @@ def _extract_txt(data: bytes) -> ExtractedBook:
                 level=1, number=number, title=title,
                 start_page=page_index, text_offset=page_chars,
             ))
-            ann = f"Chapter. {title}."
+            ann = f"{heading_prefix(1, title)}. {title}."
             page_buf.append(ann)
             page_chars += len(ann) + 1
         else:
