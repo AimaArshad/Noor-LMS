@@ -20,7 +20,12 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from app.services.structure_extraction import ExtractedBook, Page, Section
+from app.services.structure_extraction import (
+    ExtractedBook,
+    Page,
+    Section,
+    heading_prefix,
+)
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -97,7 +102,7 @@ def _split_sentences(text: str) -> list[str]:
 
 def _make_announcement(section: Section) -> str:
     """Build the spoken announcement for a section heading."""
-    prefix = {1: "Chapter", 2: "Topic", 3: "Sub-topic"}.get(section.level, "Section")
+    prefix = heading_prefix(section.level, section.title)
     num_str = f" {section.number}" if section.number is not None else ""
     return f"{prefix}{num_str}. {section.title}."
 

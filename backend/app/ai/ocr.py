@@ -66,6 +66,7 @@ First write every word on the page as Markdown, in reading order, exactly as wri
 * Leave a blank line between paragraphs.
 * Put any program code inside a fenced block with its language, e.g. ```python ... ```, keeping indentation and line breaks. Never split one program into pieces.
 * Write maths in plain words or simple notation (x^2, a/b).
+* Keep every word in the script it is written in: Urdu in Urdu script, English in English letters.
 * Write [unclear] for a word you cannot read. Do not guess.
 * Leave out page numbers, running headers and footers.
 * Do not wrap the whole answer in a code block.

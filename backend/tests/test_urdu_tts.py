@@ -257,3 +257,19 @@ def test_smooth_join_trims_silence_and_matches_loudness() -> None:
     assert len(pcm) < rate * 1.15
     first, second = pcm[: rate // 2], pcm[-rate // 2 :]
     assert abs(np.max(np.abs(first)) - np.max(np.abs(second))) < 0.15  # quiet clip raised toward the other
+
+
+def test_urdu_pdf_text_layer_is_read_from_images() -> None:
+    from app.services.structure_extraction import has_rtl_script
+
+    assert has_rtl_script(["پانی کا چکر وہ عمل ہے جس میں پانی گردش کرتا ہے"])
+    assert has_rtl_script(["ﺳﺎ ٔ  ﺲ ﻛﮯ   ﻮ  ﺲ، ﺣ ﻤﺎﻋ   ﮨﺴ   ﻢ ﻛﺎ ﺣ ﻜﺮ وہ ﻋﻤﻞ"])  # shaped glyphs
+    assert not has_rtl_script(["Programming basics: a loop repeats a task."])
+
+
+def test_urdu_headings_are_announced_in_urdu() -> None:
+    from app.services.structure_extraction import heading_prefix
+
+    assert heading_prefix(2, "باب 1: پانی کا چکر") == "عنوان"
+    assert heading_prefix(1, "سائنس کے نوٹس") == "باب"
+    assert heading_prefix(2, "Loops") == "Topic"
