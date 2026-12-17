@@ -50,3 +50,12 @@ av==15.1.0
 
 # AI: HTTP client for the local Ollama server (handwriting OCR + voice Q&A)
 httpx>=0.27.0
+# Page images for OCR: render scanned PDFs, fix photo rotation, shrink for speed
+pypdfium2>=4.30.0
+pillow>=10.4.0
+
+# Voice Q&A search index (also installed by faster-whisper; listed because we use them directly)
+onnxruntime>=1.17.0
+tokenizers>=0.15.0
+huggingface_hub>=0.20.0
+numpy>=1.24.0

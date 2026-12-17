@@ -59,6 +59,7 @@ async def engine():  # noqa: ANN201
 
     async with eng.begin() as conn:
         await conn.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
+        await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
         await conn.run_sync(Base.metadata.drop_all)
         await conn.run_sync(Base.metadata.create_all)
     yield eng
@@ -92,3 +93,38 @@ async def client(session_maker, fake_redis) -> AsyncIterator[AsyncClient]:  # no
         yield c
     app.dependency_overrides.clear()
     limiter.enabled = True
+
+# --------------------------------------------------------------------------- #
+# Embeddings: tests never download the real model
+# --------------------------------------------------------------------------- #
+class FakeEmbedder:
+    """Deterministic bag-of-words vectors: texts sharing words are close."""
+
+    dim = 384
+
+    def _vec(self, text: str) -> list[float]:
+        import hashlib
+        import math
+        import re as _re
+
+        v = [0.0] * self.dim
+        for w in _re.findall(r"\w+", text.lower()):
+            if w in ("passage", "query"):
+                continue
+            v[int(hashlib.md5(w.encode()).hexdigest(), 16) % self.dim] += 1.0
+        n = math.sqrt(sum(x * x for x in v)) or 1.0
+        return [x / n for x in v]
+
+    def embed_passages(self, texts: list[str]) -> list[list[float]]:
+        return [self._vec(t) for t in texts]
+
+    def embed_query(self, text: str) -> list[float]:
+        return self._vec(text)
+
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _fake_embedder(monkeypatch):  # noqa: ANN001, ANN202
+    monkeypatch.setattr("app.ai.embeddings.get_embedder", lambda: FakeEmbedder())

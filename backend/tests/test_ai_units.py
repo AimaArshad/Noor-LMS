@@ -7,7 +7,7 @@ import json
 import pytest
 
 from app.ai import ollama_client
-from app.ai.ocr import OCR_RESPONSE_SCHEMA, parse_ocr_response
+from app.ai.ocr import OCR_PROMPT, parse_ocr_response
 from app.ai.qa import OllamaQaEngine, Passage, build_messages, format_passages
 
 
@@ -35,8 +35,9 @@ def test_stream_line_parsing() -> None:
         ollama_client._parse_stream_line(json.dumps({"error": "model not found"}))
 
 
-def test_ocr_schema_requires_every_field() -> None:
-    assert set(OCR_RESPONSE_SCHEMA["required"]) == set(OCR_RESPONSE_SCHEMA["properties"])
+def test_ocr_prompt_asks_for_every_trailer_line() -> None:
+    for key in ("@@PAGE_NUMBER:", "@@LEGIBILITY:", "@@CODE:", "@@PICTURE:"):
+        assert key in OCR_PROMPT
 
 
 def test_parse_ocr_response_cleans_bad_values() -> None:

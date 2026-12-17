@@ -136,3 +136,15 @@ class SearchHit(BaseModel):
     snippet: str | None
     rank: float
 
+
+
+class PassageHit(BaseModel):
+    """One passage from GET /audiobooks/{id}/passages (voice Q&A index)."""
+
+    page_index: int
+    page_label: str
+    kind: str          # text | code | picture
+    language: str      # programming language for code passages
+    section_title: str
+    text: str
+    score: float

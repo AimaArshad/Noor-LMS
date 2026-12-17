@@ -29,6 +29,7 @@ from app.schemas.audiobooks import (
     AudiobookRead,
     PlaybackProgressRead,
     PlaybackProgressUpdate,
+    PassageHit,
     SearchHit,
 )
 from app.schemas.common import Message
@@ -309,3 +310,19 @@ async def search_audiobook(
 ) -> list[SearchHit]:
     return await service.search(audiobook_id, user, q)
 
+
+
+@audiobook_router.get(
+    "/{audiobook_id}/passages",
+    response_model=list[PassageHit],
+    summary="Find the passages that answer a question (voice Q&A index, with page numbers)",
+    responses={**_404},
+)
+async def find_passages(
+    audiobook_id: uuid.UUID,
+    user: CurrentUser,
+    service: Service,
+    q: Annotated[str, Query(min_length=1, max_length=500)],
+    k: Annotated[int, Query(ge=1, le=20)] = 5,
+) -> list[PassageHit]:
+    return await service.find_passages(audiobook_id, user, q, k)

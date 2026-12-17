@@ -692,3 +692,17 @@ class TestBuildSegments:
         for seg in segs:
             assert seg.is_announcement or seg.text.strip() == ""
 
+
+
+class TestScannerWatermarkPdf:
+    """Scanner apps add a tiny text layer ("Scanned with CamScanner") to image pages."""
+
+    def test_watermark_only_pdf_needs_ocr(self):
+        data = _MiniPDF().build(["Scanned with CamScanner"])
+        book = extract_structure(data, "application/pdf")
+        assert book.status == "needs_ocr"
+
+    def test_multi_page_watermark_pdf_needs_ocr(self):
+        data = _MiniPDF().build(["Scanned with CamScanner"] * 4)
+        book = extract_structure(data, "application/pdf")
+        assert book.status == "needs_ocr"

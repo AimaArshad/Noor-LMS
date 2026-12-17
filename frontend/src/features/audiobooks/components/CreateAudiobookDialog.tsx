@@ -22,8 +22,15 @@ const ACCEPTED_TYPES = [
   "application/pdf",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   "text/plain",
+  // Handwritten notes: a photo of a page, or a ZIP with one photo per page (read with OCR)
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "application/zip",
+  "application/x-zip-compressed",
 ];
-const ACCEPTED_EXTENSIONS = ".pdf,.docx,.txt";
+const ACCEPTED_EXTENSIONS = ".pdf,.docx,.txt,.jpg,.jpeg,.png,.webp,.zip";
+const ACCEPTED_NAME_RE = /\.(pdf|docx|txt|jpe?g|png|webp|zip)$/i;
 const MAX_SIZE_BYTES = 25 * 1024 * 1024; // 25 MB
 const MAX_SIZE_LABEL = "25 MB";
 
@@ -65,8 +72,8 @@ export function CreateAudiobookDialog({ classroomId }: Props) {
     }
 
     // Client-side type check
-    if (!ACCEPTED_TYPES.includes(f.type) && !f.name.match(/\.(pdf|docx|txt)$/i)) {
-      setError("Only PDF, DOCX, and TXT files are supported.");
+    if (!ACCEPTED_TYPES.includes(f.type) && !ACCEPTED_NAME_RE.test(f.name)) {
+      setError("Only PDF, DOCX, TXT, page photos (JPG, PNG, WEBP) or a ZIP of page photos are supported.");
       setFile(null);
       return;
     }
@@ -137,8 +144,9 @@ export function CreateAudiobookDialog({ classroomId }: Props) {
           <DialogHeader>
             <DialogTitle>Create audiobook</DialogTitle>
             <DialogDescription>
-              Upload a PDF, DOCX, or TXT file (max {MAX_SIZE_LABEL}). The system will extract its
-              structure and generate audio.
+              Upload a PDF, DOCX or TXT file, a photo of handwritten notes, or a ZIP with one photo
+              per page (max {MAX_SIZE_LABEL}). Handwriting and scanned pages are read by the AI
+              model page by page, and the first page can be played as soon as it is ready.
             </DialogDescription>
           </DialogHeader>
 
@@ -168,7 +176,7 @@ export function CreateAudiobookDialog({ classroomId }: Props) {
                 accept={ACCEPTED_EXTENSIONS}
                 onChange={handleFileChange}
                 className="sr-only"
-                aria-label="Choose a PDF, DOCX or TXT file"
+                aria-label="Choose a PDF, DOCX, TXT, page photo or ZIP of page photos"
                 disabled={busy}
               />
             </div>

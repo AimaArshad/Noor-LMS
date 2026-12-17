@@ -26,6 +26,8 @@ from app.models.comment import Comment
 from app.models.notification import Notification
 from app.models.todo import TodoItem
 from app.models.audiobook import Audiobook, AudiobookSection, AudiobookSegment, PlaybackProgress
+from app.models.document_chunk import DocumentChunk
+from app.models.document_page import DocumentPage
 
 __all__ = [
     "Base",
@@ -48,6 +50,8 @@ __all__ = [
     "Classroom",
     "ClassroomMember",
     "Comment",
+    "DocumentChunk",
+    "DocumentPage",
     "File",
     "Material",
     "Notification",

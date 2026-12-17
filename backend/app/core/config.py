@@ -102,8 +102,21 @@ class Settings(BaseSettings):
     OLLAMA_KEEP_ALIVE: str = "-1"
     #: Context window (tokens) per request; larger = more passages but more RAM.
     OLLAMA_NUM_CTX: int = Field(default=8192, gt=0)
+    #: CPU threads Ollama uses per request; 0 = Ollama's own choice. Try the number of
+    #: physical cores (see app.ai.ocr_benchmark). Sent on every call, so the model is never reloaded.
+    OLLAMA_NUM_THREAD: int = Field(default=0, ge=0, le=64)
     #: Request timeout; page OCR on a CPU can take a minute or more.
     OLLAMA_TIMEOUT_SECONDS: float = Field(default=300.0, gt=0)
+    #: Page images are shrunk so the longest side is at most this many pixels before OCR.
+    #: Smaller = faster on a CPU; 1280 keeps phone photos of handwriting readable.
+    OCR_MAX_IMAGE_SIDE: int = Field(default=1280, ge=512, le=4096)
+    #: Safety cap on pages read per upload (handwritten notes are usually short).
+    OCR_MAX_PAGES: int = Field(default=60, gt=0)
+    #: Embedding model for the voice Q&A search index (ONNX on CPU, MIT licence).
+    EMBEDDING_MODEL: str = "intfloat/multilingual-e5-small"
+    EMBEDDING_THREADS: int = Field(default=2, ge=1, le=32)
+    # Load the vision model when the Celery worker starts, so the first upload is not slowed by loading
+    OCR_WARM_UP_ON_START: bool = True
 
     # ---- Per-IP limits for /auth/* (slowapi syntax, e.g. "10/minute") ----
     AUTH_RATE_LIMIT_REGISTER: str = "5/minute"

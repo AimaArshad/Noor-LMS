@@ -10,6 +10,9 @@ Latency rules (see the upgrade plan, "Latency first"):
   pays the multi-second model-load cost.
 * ``warm_up()`` loads the model once at start-up.
 * Streaming is used for answers so speech can start on the first sentence.
+* Every call (warm-up included) sends the same ``num_ctx``. Ollama reloads a
+  model whenever the context size changes, so a mismatch would silently cost a
+  full model load on the next request.
 """
 
 from __future__ import annotations
@@ -17,7 +20,7 @@ from __future__ import annotations
 import base64
 import json
 import logging
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from typing import Any
 
 import httpx
@@ -61,6 +64,7 @@ def build_chat_payload(
     options: dict[str, Any] = {"temperature": temperature}
     if num_ctx:
         options["num_ctx"] = num_ctx
+    options.update(_runner_options())
     payload: dict[str, Any] = {
         "model": model,
         "messages": messages,
@@ -72,6 +76,21 @@ def build_chat_payload(
         # Ollama "structured outputs": the reply is forced to match this schema.
         payload["format"] = json_schema
     return payload
+
+
+def warm_up_payload(model: str) -> dict[str, Any]:
+    """Empty chat that loads *model* with the same context size real calls use."""
+    return {
+        "model": model,
+        "messages": [],
+        "keep_alive": keep_alive_value(),
+        "options": {"num_ctx": settings.OLLAMA_NUM_CTX, **_runner_options()},
+    }
+
+
+def _runner_options() -> dict[str, Any]:
+    """Options that must be identical on every call (a change makes Ollama reload the model)."""
+    return {"num_thread": settings.OLLAMA_NUM_THREAD} if settings.OLLAMA_NUM_THREAD > 0 else {}
 
 
 def user_message(text: str, images: list[bytes] | None = None) -> Message:
@@ -122,29 +141,49 @@ class OllamaClient:
         except json.JSONDecodeError as exc:
             raise OllamaError(f"Model did not return valid JSON: {raw[:200]!r}") from exc
 
-    def stream_chat(self, model: str, messages: list[Message], **kw: Any) -> Iterator[str]:
-        """Yield reply text pieces as the model produces them."""
+    def stream_chat(
+        self,
+        model: str,
+        messages: list[Message],
+        *,
+        on_done: Callable[[dict[str, Any]], None] | None = None,
+        **kw: Any,
+    ) -> Iterator[str]:
+        """Yield reply text pieces as the model produces them.
+
+        *on_done* receives Ollama's final message, which carries the timings
+        (``load_duration``, ``prompt_eval_count``/``_duration``, ``eval_count``/``_duration``).
+        """
         payload = build_chat_payload(model, messages, stream=True, **kw)
         try:
             with httpx.Client(timeout=self.timeout) as client:
                 with client.stream("POST", f"{self.base_url}/api/chat", json=payload) as resp:
                     resp.raise_for_status()
                     for line in resp.iter_lines():
-                        piece = _parse_stream_line(line)
+                        data = _parse_stream_data(line)
+                        if data is None:
+                            continue
+                        piece = data.get("message", {}).get("content", "") or ""
                         if piece:
                             yield piece
+                        if data.get("done") and on_done is not None:
+                            on_done(data)
         except httpx.HTTPError as exc:
             raise OllamaError(f"Ollama stream failed: {exc}") from exc
 
-    def warm_up(self, model: str) -> None:
+    def warm_up(self, model: str, *, raise_errors: bool = False) -> bool:
         """Load *model* into memory now (an empty chat loads it and keeps it loaded)."""
-        payload = {"model": model, "messages": [], "keep_alive": keep_alive_value()}
+        payload = warm_up_payload(model)
         try:
             with httpx.Client(timeout=self.timeout) as client:
                 client.post(f"{self.base_url}/api/chat", json=payload).raise_for_status()
             logger.info("ollama.warm_up.ok", extra={"model": model})
+            return True
         except httpx.HTTPError as exc:
+            if raise_errors:
+                raise OllamaError(f"Could not load {model}: {exc}") from exc
             logger.warning("ollama.warm_up.failed", extra={"model": model, "error": str(exc)})
+            return False
 
 
 # --------------------------------------------------------------------------- #
@@ -191,7 +230,7 @@ class AsyncOllamaClient:
             raise OllamaError(f"Ollama stream failed: {exc}") from exc
 
     async def warm_up(self, model: str) -> None:
-        payload = {"model": model, "messages": [], "keep_alive": keep_alive_value()}
+        payload = warm_up_payload(model)
         try:
             async with httpx.AsyncClient(timeout=self.timeout) as client:
                 (await client.post(f"{self.base_url}/api/chat", json=payload)).raise_for_status()
@@ -199,14 +238,39 @@ class AsyncOllamaClient:
             raise OllamaError(f"Could not load {model}: {exc}") from exc
 
 
-def _parse_stream_line(line: str) -> str:
-    """Extract the text piece from one NDJSON line of a streaming chat reply."""
+def _parse_stream_data(line: str) -> dict[str, Any] | None:
+    """Parse one NDJSON line of a streaming chat reply (None for blank/garbled lines)."""
     if not line.strip():
-        return ""
+        return None
     try:
         data = json.loads(line)
     except json.JSONDecodeError:
-        return ""
+        return None
+    if not isinstance(data, dict):
+        return None
     if data.get("error"):
         raise OllamaError(str(data["error"]))
+    return data
+
+
+def _parse_stream_line(line: str) -> str:
+    """Extract the text piece from one NDJSON line of a streaming chat reply."""
+    data = _parse_stream_data(line)
+    if data is None:
+        return ""
     return data.get("message", {}).get("content", "") or ""
+
+
+def describe_timings(stats: dict[str, Any]) -> str:
+    """Human-readable summary of Ollama's timing fields (durations are nanoseconds)."""
+    def sec(key: str) -> float:
+        return (stats.get(key) or 0) / 1e9
+
+    prompt_n, gen_n = stats.get("prompt_eval_count") or 0, stats.get("eval_count") or 0
+    prompt_s, gen_s = sec("prompt_eval_duration"), sec("eval_duration")
+    rate = f" ({gen_n / gen_s:.1f} tokens/s)" if gen_s > 0 else ""
+    return (
+        f"model load {sec('load_duration'):.1f}s, "
+        f"image+prompt {prompt_n} tokens in {prompt_s:.1f}s, "
+        f"writing {gen_n} tokens in {gen_s:.1f}s{rate}"
+    )

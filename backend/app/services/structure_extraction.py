@@ -58,6 +58,7 @@ from typing import Literal
 # ---------------------------------------------------------------------------
 
 PAGE_CHAR_CAP = 2000  # maximum characters stored per page
+MIN_TEXT_CHARS_PER_PAGE = 40  # below this average a PDF is treated as scanned (needs OCR)
 TITLE_CHAR_CAP = 80   # maximum characters in a section title
 
 
@@ -310,8 +311,12 @@ def _extract_pdf(data: bytes) -> ExtractedBook:
             raw_texts.append("")
 
     # ---- OCR detection ------------------------------------------------- #
+    # Scanner apps (CamScanner, Adobe Scan, ...) often add a tiny text layer to every
+    # page, e.g. "Scanned with CamScanner". Such pages are "non-empty" but the real
+    # content is only in the image, so also look at how much text a page has on average.
     nonempty = sum(1 for t in raw_texts if t.strip())
-    needs_ocr = nonempty < max(1, n * 0.5)
+    avg_chars = sum(len(t.strip()) for t in raw_texts) / max(n, 1)
+    needs_ocr = nonempty < max(1, n * 0.5) or avg_chars < MIN_TEXT_CHARS_PER_PAGE
 
     # ---- Strip headers/footers ---------------------------------------- #
     cleaned_texts = _strip_running_headers(raw_texts)
