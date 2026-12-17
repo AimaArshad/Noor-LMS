@@ -351,6 +351,23 @@ export function usePlayer({ audiobookId, manifest, refetchManifest, say }: Optio
     }
   }, []);
 
+  /**
+   * A question is about to be answered: pause the book and report whether it
+   * was playing (or paused only because the microphone opened), so it can
+   * resume after the answer.
+   */
+  const holdForAnswer = useCallback((): boolean => {
+    const wasPlaying = playingRef.current || resumeAfterListenRef.current;
+    window.clearTimeout(cmdTimerRef.current);
+    resumeAfterListenRef.current = false;
+    tokenRef.current++;
+    loadingRef.current = false;
+    setWaiting(false);
+    audioRef.current?.pause();
+    setPlayingBoth(false);
+    return wasPlaying;
+  }, [setPlayingBoth]);
+
   /** Apply a resolved voice command ({intent, action, target}). */
   const handleCommand = useCallback(
     (cmd: unknown) => {
@@ -534,6 +551,7 @@ export function usePlayer({ audiobookId, manifest, refetchManifest, say }: Optio
     changeRate,
     goToSeq,
     handleCommand,
+    holdForAnswer,
     pauseForListening,
   };
 }

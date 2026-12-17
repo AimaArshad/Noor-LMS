@@ -7,13 +7,11 @@ Mounted twice in api.py:
 
 # from __future__ import annotations
 
-import asyncio
-import os
 import pathlib
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,15 +19,15 @@ from app.core.classroom_deps import ClassroomTeacherAccess
 from app.core.deps import CurrentUser
 from app.core.rate_limit import limiter
 from app.db.session import get_db
-from app.models import User
 from app.schemas.audiobooks import (
+    AskRequest,
     AudiobookCreate,
     AudiobookListItem,
     AudiobookManifest,
     AudiobookRead,
+    PassageHit,
     PlaybackProgressRead,
     PlaybackProgressUpdate,
-    PassageHit,
     SearchHit,
 )
 from app.schemas.common import Message
@@ -326,3 +324,39 @@ async def find_passages(
     k: Annotated[int, Query(ge=1, le=20)] = 5,
 ) -> list[PassageHit]:
     return await service.find_passages(audiobook_id, user, q, k)
+
+
+@audiobook_router.post(
+    "/{audiobook_id}/ask",
+    summary="Ask a question about the book; the answer streams back as spoken sentences",
+    responses={
+        200: {
+            "content": {"application/x-ndjson": {}},
+            "description": (
+                "One JSON object per line: "
+                '{"type":"sources","pages":[...]} then {"type":"sentence","text":...,"audio":<base64 MP3>} '
+                'for each sentence, then {"type":"done"} (or {"type":"error"}).'
+            ),
+        },
+        **_404,
+    },
+)
+@limiter.limit("30/minute")
+async def ask_question(
+    request: Request,
+    audiobook_id: uuid.UUID,
+    body: AskRequest,
+    user: CurrentUser,
+    service: Service,
+) -> StreamingResponse:
+    import json
+
+    events = await service.prepare_answer(audiobook_id, user, body.question)
+
+    async def ndjson():
+        async for event in events:
+            yield json.dumps(event) + "\n"
+
+    return StreamingResponse(
+        ndjson(), media_type="application/x-ndjson", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"}
+    )

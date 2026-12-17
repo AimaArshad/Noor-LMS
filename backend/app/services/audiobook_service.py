@@ -602,6 +602,18 @@ class AudiobookService:
         hits = await search_passages(self.db, ab.id, q.strip(), k)
         return [PassageHit(**{f: getattr(h, f) for f in PassageHit.model_fields}) for h in hits]
 
+    async def prepare_answer(self, audiobook_id: uuid.UUID, user: User, question: str):  # noqa: ANN201
+        """Check access and retrieve passages now (while the DB session is open).
+
+        Returns the async event stream for the streaming response.
+        """
+        from app.services.qa_service import answer_events, retrieve
+
+        ab = await self._get_audiobook(audiobook_id)
+        await self._assert_member(ab, user)
+        passages, route = await retrieve(self.db, ab, question.strip())
+        return answer_events(ab.id, question.strip(), passages, route, ab.voice)
+
     async def search(
         self, audiobook_id: uuid.UUID, user: User, q: str
     ) -> list[SearchHit]:

@@ -1,5 +1,5 @@
-import { FastForward, Pause, Play, Rewind, SkipBack, SkipForward } from "lucide-react";
-import { useCallback, useEffect, useRef } from "react";
+import { FastForward, MessageCircleQuestion, Pause, Play, Rewind, SkipBack, SkipForward, Square } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 
@@ -11,6 +11,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { BUILDING_STATUSES } from "@/features/audiobooks/api";
 import { playerApi } from "@/features/audiobooks/playerApi";
 import { SEEK_MS, topicForSeq, wantsAudiobook } from "@/features/audiobooks/playerLogic";
+import { useAsk } from "@/features/audiobooks/useAsk";
 import { usePlayer } from "@/features/audiobooks/usePlayer";
 import { cn } from "@/lib/utils";
 
@@ -58,7 +59,27 @@ function PlayerView({ audiobookId }: { audiobookId: string }) {
   );
 
   const player = usePlayer({ audiobookId, manifest, refetchManifest, say });
-  const { toggle, seekBy, changeChapter, changeRate, handleCommand, pauseForListening } = player;
+  const { toggle, seekBy, changeChapter, changeRate, handleCommand, holdForAnswer, pauseForListening, play } = player;
+
+  // Voice Q&A: the book pauses, the answer is spoken, then the book resumes.
+  const { answer, ask, stop: stopAnswer } = useAsk(audiobookId);
+  const [typed, setTyped] = useState("");
+  const askNow = useCallback(
+    (question: string) => {
+      const q = question.trim();
+      if (!q) return;
+      const resume = holdForAnswer();
+      ask(q, () => {
+        if (resume) play();
+      });
+    },
+    [ask, holdForAnswer, play],
+  );
+  const onAskSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    askNow(typed);
+    setTyped("");
+  };
 
   // Tell the voice system which book is open so commands resolve against it.
   useEffect(() => {
@@ -70,6 +91,11 @@ function PlayerView({ audiobookId }: { audiobookId: string }) {
   useEffect(
     () =>
       onCommand((cmd) => {
+        if (cmd.intent === "ask") {
+          if (cmd.question) askNow(cmd.question);
+          return;
+        }
+        stopAnswer();
         const other = wantsAudiobook(cmd);
         if (other && other !== audiobookId) {
           navigate(`/audiobooks/${other}`, { state: { pendingCommand: cmd } });
@@ -77,7 +103,7 @@ function PlayerView({ audiobookId }: { audiobookId: string }) {
         }
         handleCommand(cmd);
       }),
-    [onCommand, audiobookId, navigate, handleCommand],
+    [onCommand, audiobookId, navigate, handleCommand, askNow, stopAnswer],
   );
 
   // A command that opened this page ("go to chapter 2 in physics").
@@ -94,8 +120,11 @@ function PlayerView({ audiobookId }: { audiobookId: string }) {
 
   // Silence the audio while the microphone is open.
   useEffect(() => {
-    if (listening) pauseForListening();
-  }, [listening, pauseForListening]);
+    if (listening) {
+      stopAnswer();
+      pauseForListening();
+    }
+  }, [listening, pauseForListening, stopAnswer]);
 
   // Keyboard: Space, ←/→ 30 s, [ ] speed, N/P chapter.
   useEffect(() => {
@@ -247,6 +276,67 @@ function PlayerView({ audiobookId }: { audiobookId: string }) {
           </p>
         </CardContent>
       </Card>
+
+      <section aria-labelledby="ask-heading" className="space-y-3">
+        <h2 id="ask-heading" className="flex items-center gap-2 text-lg font-semibold">
+          <MessageCircleQuestion className="h-5 w-5" aria-hidden="true" />
+          Ask about this book
+        </h2>
+        <form onSubmit={onAskSubmit} className="flex gap-2">
+          <label htmlFor="ask-input" className="sr-only">
+            Your question
+          </label>
+          <input
+            id="ask-input"
+            value={typed}
+            onChange={(e) => setTyped(e.target.value)}
+            maxLength={500}
+            placeholder="e.g. What is on page 2? Explain the code on page 3."
+            className="h-10 min-w-0 flex-1 rounded-md border bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          />
+          <Button type="submit" disabled={!typed.trim() || answer.status === "thinking"}>
+            Ask
+          </Button>
+        </form>
+        <p className="text-xs text-muted-foreground">Or press V and ask out loud.</p>
+
+        {answer.status !== "idle" ? (
+          <Card>
+            <CardContent className="space-y-2 p-4">
+              <div className="flex items-start justify-between gap-2">
+                <p className="break-words font-medium">Q: {answer.question}</p>
+                {answer.status === "thinking" || answer.status === "speaking" ? (
+                  <Button type="button" variant="ghost" size="sm" onClick={stopAnswer} aria-label="Stop the answer">
+                    <Square className="h-4 w-4" aria-hidden="true" />
+                  </Button>
+                ) : null}
+              </div>
+              {answer.status === "thinking" ? (
+                <p role="status" className="text-sm text-muted-foreground">
+                  Looking in your notes…
+                </p>
+              ) : null}
+              {answer.parts.map((part, i) =>
+                part.kind === "code" ? (
+                  <pre key={i} className="overflow-x-auto rounded-md bg-muted p-3 text-sm">
+                    <code>{part.text}</code>
+                  </pre>
+                ) : (
+                  <p key={i} className="break-words text-sm">
+                    {part.text}
+                  </p>
+                ),
+              )}
+              {answer.error ? <ErrorAlert message={answer.error} /> : null}
+              {answer.pages.length > 0 && answer.status !== "thinking" ? (
+                <p className="text-xs text-muted-foreground">
+                  From {answer.pages.length === 1 ? "page" : "pages"} {answer.pages.join(", ")}
+                </p>
+              ) : null}
+            </CardContent>
+          </Card>
+        ) : null}
+      </section>
 
       <nav aria-label="Chapters" className="space-y-2">
         <h2 className="text-lg font-semibold">Chapters</h2>

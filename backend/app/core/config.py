@@ -66,6 +66,13 @@ class Settings(BaseSettings):
     PIPER_VOICES_DIR: Path = Path("./voices")
     #: Default Piper voice (file stem, e.g. "en_US-lessac-medium").
     PIPER_DEFAULT_VOICE: str = "en_US-lessac-medium"
+    #: Offline Urdu voice (Matcha + Vocos ONNX). Text in Urdu script is spoken with it,
+    #: English runs in the same sentence keep the Piper voice. Download once with
+    #: `python -m app.ai.download_urdu_voice`.
+    URDU_TTS_ENABLED: bool = True
+    URDU_TTS_DIR: Path = Path("./voices/urdu")
+    #: Speaking pace of the Urdu voice: 1.0 = as trained, higher = slower.
+    URDU_TTS_LENGTH_SCALE: float = Field(default=1.0, ge=0.5, le=2.0)
     #: Disk cache directory for synthesised audio (must NOT be under STORAGE_DIR).
     TTS_CACHE_DIR: Path = Path("./tts_cache")
     #: Per-IP rate limit for POST /accessibility/tts (slowapi syntax).

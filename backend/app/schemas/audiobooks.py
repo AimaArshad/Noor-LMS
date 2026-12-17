@@ -148,3 +148,11 @@ class PassageHit(BaseModel):
     section_title: str
     text: str
     score: float
+
+
+class AskRequest(BaseModel):
+    """Body for POST /audiobooks/{id}/ask."""
+
+    question: str = Field(min_length=1, max_length=500)
+
+    model_config = {"extra": "forbid"}

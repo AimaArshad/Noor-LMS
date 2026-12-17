@@ -113,5 +113,7 @@ def _warm_up_embedder_in_child(**_: object) -> None:
     if not settings.OCR_WARM_UP_ON_START:
         return
     from app.ai.embeddings import warm_up_embedder
+    from app.ai.urdu_tts import get_urdu_voice
 
     threading.Thread(target=warm_up_embedder, name="embedder-warm-up", daemon=True).start()
+    threading.Thread(target=get_urdu_voice, name="urdu-voice-load", daemon=True).start()

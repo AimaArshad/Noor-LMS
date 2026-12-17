@@ -56,8 +56,9 @@ class SegmentDraft:
 
 # End of sentence: .!? followed by whitespace and an uppercase letter or digit,
 # but NOT if the period is part of an abbreviation like "Mr.", "e.g.", "Fig. 2".
+# Urdu has no capitals: its full stop (۔) and question mark (؟) always end a sentence.
 _SENT_SPLIT_RE = re.compile(
-    r"(?<=[.!?])\s+(?=[A-Z\d])"
+    r"(?<=[.!?])\s+(?=[A-Z\d])|(?<=[۔؟])\s+"
 )
 
 # Common abbreviations that should NOT trigger a sentence split

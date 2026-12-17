@@ -216,16 +216,28 @@ class AsyncOllamaClient:
             raise OllamaError(f"Ollama is not reachable at {self.base_url}: {exc}") from exc
         return [m.get("name", "") for m in resp.json().get("models", [])]
 
-    async def stream_chat(self, model: str, messages: list[Message], **kw: Any) -> AsyncIterator[str]:
+    async def stream_chat(
+        self,
+        model: str,
+        messages: list[Message],
+        *,
+        on_done: Callable[[dict[str, Any]], None] | None = None,
+        **kw: Any,
+    ) -> AsyncIterator[str]:
         payload = build_chat_payload(model, messages, stream=True, **kw)
         try:
             async with httpx.AsyncClient(timeout=self.timeout) as client:
                 async with client.stream("POST", f"{self.base_url}/api/chat", json=payload) as resp:
                     resp.raise_for_status()
                     async for line in resp.aiter_lines():
-                        piece = _parse_stream_line(line)
+                        data = _parse_stream_data(line)
+                        if data is None:
+                            continue
+                        piece = data.get("message", {}).get("content", "") or ""
                         if piece:
                             yield piece
+                        if data.get("done") and on_done is not None:
+                            on_done(data)
         except httpx.HTTPError as exc:
             raise OllamaError(f"Ollama stream failed: {exc}") from exc
 
