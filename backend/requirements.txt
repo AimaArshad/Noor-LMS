@@ -12,9 +12,6 @@ greenlet>=3.0.0
 asyncpg>=0.29.0
 alembic>=1.13.0
 
-# NEW: pgvector Python support (Vector column type for document_chunks, migration 0007)
-pgvector>=0.3.0
-
 # Redis & Rate limiting
 redis>=5.0.0
 slowapi>=0.1.9
@@ -31,9 +28,7 @@ python-jose[cryptography]>=3.3.0
 # WebSockets
 websockets>=12.0
 
-# TTS (Text-to-Speech) - offline neural synthesis
-# English voice (Piper). The Urdu voice (Matcha-TTS + Vocos) runs as ONNX
-# models through onnxruntime + numpy below, so it needs no extra package.
+# TTS (Text-to-Speech) — offline neural synthesis
 piper-tts==1.8.0
 
 # Background tasks (Celery + Redis broker)
@@ -42,7 +37,6 @@ celery[redis]>=5.3.6
 # Synchronous PostgreSQL driver for Celery worker (async driver cannot run inside asyncio.run)
 psycopg2-binary==2.9.9
 
-# Document extraction
 pypdf==4.3.1
 python-docx==1.1.2
 
@@ -50,30 +44,16 @@ python-docx==1.1.2
 rapidfuzz>=3.6.0
 faster-whisper>=1.0.0
 
-# Audio encoding / clip joining (MP3 answers, mixed Urdu-English clips)
 av==15.1.0
 
-# AI: HTTP client for the local Ollama server (Qwen3-VL OCR + voice Q&A streaming)
+# AI: HTTP client for the local Ollama server (handwriting OCR + voice Q&A)
 httpx>=0.27.0
-
-# Page images for OCR: render scanned PDFs, fix photo rotation, shrink to 1280 px
+# Page images for OCR: render scanned PDFs, fix photo rotation, shrink for speed
 pypdfium2>=4.30.0
 pillow>=10.4.0
 
-# NEW: Python wrapper for Tesseract (urd + eng, per-word confidence in urdu_ocr.py)
-# The Tesseract engine itself is a system package, installed in backend/Dockerfile:
-#   tesseract-ocr, tesseract-ocr-urd, tesseract-ocr-eng
-pytesseract>=0.3.10
-
-# Voice Q&A search index: multilingual-e5-small (ONNX, in-process) + Urdu TTS
+# Voice Q&A search index (also installed by faster-whisper; listed because we use them directly)
 onnxruntime>=1.17.0
 tokenizers>=0.15.0
 huggingface_hub>=0.20.0
 numpy>=1.24.0
-
-# ---------------------------------------------------------------
-# Dev / test only (646 backend tests + CI). Better placed in a separate
-# requirements-dev.txt if you do not already have one.
-# ---------------------------------------------------------------
-# pytest>=8.0.0
-# pytest-asyncio>=0.23.0
