@@ -35,7 +35,9 @@ piper-tts==1.8.0
 celery[redis]>=5.3.6
 
 # Synchronous PostgreSQL driver for Celery worker (async driver cannot run inside asyncio.run)
-psycopg2-binary==2.9.9
+# 2.9.11 has ready-made installers for Python 3.11 to 3.14 on Windows, Linux and Mac.
+# (2.9.9 has none for Python 3.13+, so pip tries to compile it and fails.)
+psycopg2-binary==2.9.11
 
 pypdf==4.3.1
 python-docx==1.1.2
