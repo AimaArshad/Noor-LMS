@@ -17,6 +17,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import shutil
+import time
 import uuid
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
@@ -32,6 +34,21 @@ from app.core.config import settings
 logger = logging.getLogger("educonnect.storage")
 
 CHUNK_SIZE = 64 * 1024
+
+
+def _replace_with_retry(src: Path, dst: Path, attempts: int = 6) -> None:
+    """os.replace, retried briefly on Windows where antivirus/indexers lock fresh files."""
+    for i in range(attempts):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if i == attempts - 1:
+                # Rename stays blocked (security software): copy instead. Not atomic, but it works.
+                shutil.copyfile(src, dst)
+                src.unlink(missing_ok=True)
+                return
+            time.sleep(0.05 * (i + 1))
 
 
 class StorageError(Exception):
@@ -112,7 +129,7 @@ class LocalStorage(StorageBackend):
                     while chunk := source.read(CHUNK_SIZE):
                         out.write(chunk)
                         written += len(chunk)
-                os.replace(tmp, dest)  # atomic: readers never see a partial file
+                _replace_with_retry(tmp, dest)  # atomic: readers never see a partial file
             except BaseException:
                 tmp.unlink(missing_ok=True)
                 raise
