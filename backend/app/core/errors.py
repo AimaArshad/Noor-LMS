@@ -116,8 +116,27 @@ def rate_limit_exceeded_handler(_: Request, exc: RateLimitExceeded) -> JSONRespo
     )
 
 
+async def llm_unavailable_handler(_: Request, exc: Exception) -> JSONResponse:
+    return error_response(503, str(exc) or "The AI service is unavailable.", code="llm_unavailable")
+
+
+async def llm_budget_handler(_: Request, exc: Exception) -> JSONResponse:
+    return error_response(429, str(exc) or "Daily AI usage limit reached.", code="llm_budget_exceeded")
+
+
+async def extraction_unavailable_handler(_: Request, _exc: Exception) -> JSONResponse:
+    return error_response(422, "extraction unavailable", code="extraction_unavailable")
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     """Install the envelope handlers. Unhandled exceptions are handled by ``ErrorBoundaryMiddleware``."""
+    # Imported here so this module stays importable without the service layer.
+    from app.services.llm_service import LlmBudgetExceededError, LLMUnavailableError
+    from app.services.text_extraction_service import ExtractionUnavailableError
+
     app.add_exception_handler(StarletteHTTPException, http_exception_handler)  # type: ignore[arg-type]
     app.add_exception_handler(RequestValidationError, validation_exception_handler)  # type: ignore[arg-type]
     app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)  # type: ignore[arg-type]
+    app.add_exception_handler(LLMUnavailableError, llm_unavailable_handler)
+    app.add_exception_handler(LlmBudgetExceededError, llm_budget_handler)
+    app.add_exception_handler(ExtractionUnavailableError, extraction_unavailable_handler)

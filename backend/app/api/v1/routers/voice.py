@@ -4,15 +4,17 @@ POST /voice/command   — parse a text command and resolve DB targets
 POST /voice/transcribe — transcribe uploaded audio via faster-whisper
 """
 
-import uuid
-from typing import Annotated
+import asyncio
+import os
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import CurrentUser
+from app.core.redis import get_redis
 from app.db.session import get_db
-from app.models import User
+from app.services.llm_service import LLMRouter, get_llm_router
 from app.schemas.voice import TranscribeResponse, VoiceCommandRequest, VoiceCommandResponse
 from app.services.transcription_service import transcribe_audio as _do_transcribe
 from app.services.voice_command_service import resolve_voice_command
@@ -41,6 +43,8 @@ async def voice_command(
     body: VoiceCommandRequest,
     user: CurrentUser,
     db: Annotated[AsyncSession, Depends(get_db)],
+    redis: Annotated[Any, Depends(get_redis)],
+    llm: Annotated[LLMRouter, Depends(get_llm_router)],
 ) -> VoiceCommandResponse:
     """Parse *text* (a voice transcript) and resolve it against the caller's
     accessible audiobooks.
@@ -49,12 +53,18 @@ async def voice_command(
       best match from the caller's library.
     * Response ``speech`` is the sentence to read aloud (screen-reader / TTS).
     * Response ``action`` is the UI action to perform on the client.
+    * Study: "summarize ..." returns ``action=summarize``; a spoken question
+      ("what is ...", "explain ...") returns ``action=answer`` with the answer
+      in ``speech`` / ``reply_text`` (from ``file_id`` / the open book).
     """
     return await resolve_voice_command(
         text=body.text,
         db=db,
         user=user,
         audiobook_id=body.audiobook_id,
+        file_id=body.file_id,
+        redis=redis,
+        llm=llm,
     )
 
 
@@ -88,11 +98,12 @@ async def transcribe_audio(
     if not data:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Audio file is empty")
 
+    # Tell the decoder the real container (browsers record WebM/Ogg, not WAV).
+    suffix = os.path.splitext(audio.filename or "")[1].lower()
+    if suffix not in {".wav", ".webm", ".ogg", ".mp3", ".m4a", ".mp4"}:
+        suffix = ".webm"
     try:
-        import asyncio
-
-        loop = asyncio.get_event_loop()
-        text = await loop.run_in_executor(None, _do_transcribe, data)
+        text = await asyncio.to_thread(_do_transcribe, data, suffix)
     except Exception as exc:
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE,

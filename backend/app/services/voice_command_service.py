@@ -197,6 +197,129 @@ async def _resolve_topic(
 
 
 # ---------------------------------------------------------------------------
+# Study assistant intents
+# ---------------------------------------------------------------------------
+
+_MODE_SPEECH = {"brief": "a short summary", "detailed": "a detailed summary", "exam": "exam notes"}
+
+
+async def _summarize_command(
+    db: AsyncSession,
+    params: dict[str, Any],
+    books: list[tuple[Audiobook, str]],
+    audiobook_id: uuid.UUID | None,
+    file_id: uuid.UUID | None,
+) -> VoiceCommandResponse:
+    """Tell the client what to summarize; the summary itself comes from /study."""
+    mode = params.get("mode") or "brief"
+    scope = params.get("scope") or "document"
+    book_hint = params.get("book")
+    ab = _best_book_match(book_hint, None, books, None if book_hint else audiobook_id)
+    target = VoiceTarget(audiobook_id=ab.id if ab else None, file_id=ab.file_id if ab else file_id, scope=scope)
+
+    if target.file_id is None:
+        return VoiceCommandResponse(
+            intent="summarize",
+            action="none",
+            target=VoiceTarget(),
+            speech="Please open a book or a document first, then say summarize.",
+        )
+
+    what = "this document"
+    if scope == "chapter":
+        if ab is None:
+            return VoiceCommandResponse(
+                intent="summarize",
+                action="none",
+                target=VoiceTarget(),
+                speech="Chapters are available for audiobooks. Open the book first.",
+            )
+        section = await _resolve_chapter(db, ab, params.get("chapter"))
+        if section is None:
+            return VoiceCommandResponse(
+                intent="summarize",
+                action="none",
+                target=VoiceTarget(audiobook_id=ab.id),
+                speech=f"I could not find chapter {params.get('chapter')} in {ab.title}.",
+            )
+        target.section_seq = section.seq
+        what = f"chapter {section.number}" if section.number is not None else section.title
+    elif scope == "current":
+        what = "the current chapter"
+    elif ab is not None:
+        what = ab.title
+
+    return VoiceCommandResponse(
+        intent="summarize",
+        action="summarize",
+        target=target,
+        mode=mode,
+        speech=f"Preparing {_MODE_SPEECH.get(mode, 'a summary')} of {what}. I will read it when it is ready.",
+    )
+
+
+async def _ask_command(
+    db: AsyncSession,
+    user: User,
+    question: str,
+    books: list[tuple[Audiobook, str]],
+    audiobook_id: uuid.UUID | None,
+    file_id: uuid.UUID | None,
+    redis: Any,  # noqa: ANN401
+    llm: Any,  # noqa: ANN401
+) -> VoiceCommandResponse:
+    """Answer a spoken question from the open document (or all of the student's books)."""
+    from fastapi import HTTPException
+
+    from app.core.file_access import require_file_access
+    from app.models import File
+    from app.services.llm_service import LlmBudgetExceededError, LLMUnavailableError, get_llm_router
+    from app.services.study_service import answer_question
+    from app.services.text_extraction_service import ExtractionUnavailableError
+
+    def reply(speech: str, **extra: Any) -> VoiceCommandResponse:  # noqa: ANN401
+        return VoiceCommandResponse(
+            intent="ask",
+            action=extra.pop("action", "answer"),
+            target=VoiceTarget(audiobook_id=audiobook_id, file_id=file_id),
+            speech=speech,
+            **extra,
+        )
+
+    files: list[File] = []
+    try:
+        if file_id is not None:
+            files = [await require_file_access(db, user, file_id)]
+        else:
+            pinned = _best_book_match(None, None, books, audiobook_id) if audiobook_id else None
+            book_list = [pinned] if pinned else [ab for ab, _ in books][:20]
+            for ab in book_list:
+                f = await db.get(File, ab.file_id)
+                if f is not None and f not in files:
+                    files.append(f)
+    except HTTPException:
+        return reply("You do not have access to that document.", action="none")
+
+    try:
+        result = await answer_question(
+            db, redis, llm or get_llm_router(), user, question, files, require_text=file_id is not None
+        )
+    except ExtractionUnavailableError:
+        return reply("I could not read the text of this document, so I cannot answer from it.", action="none")
+    except LLMUnavailableError:
+        return reply("The study assistant is not available right now. Please try again later.", action="none")
+    except LlmBudgetExceededError:
+        return reply("You have reached today's limit for study questions. Please try again tomorrow.", action="none")
+
+    return reply(
+        result.answer,
+        reply_text=result.answer,
+        grounded=result.grounded,
+        sources=[s.model_dump() for s in result.sources],
+    )
+
+
+# ---------------------------------------------------------------------------
 # Main service function
 # ---------------------------------------------------------------------------
 
@@ -205,6 +328,10 @@ async def resolve_voice_command(
     db: AsyncSession,
     user: User,
     audiobook_id: uuid.UUID | None,
+    *,
+    file_id: uuid.UUID | None = None,
+    redis: Any = None,  # noqa: ANN401
+    llm: Any = None,  # noqa: ANN401
 ) -> VoiceCommandResponse:
     """Parse *text*, look up DB, return a structured response."""
     cmd: Command = parse_command(text)
@@ -226,8 +353,19 @@ async def resolve_voice_command(
                 "go to chapter one, go to page five, "
                 "play topic introduction, "
                 "next chapter, previous chapter, "
-                "where am I, faster, slower."
+                "where am I, faster, slower. "
+                "To study, say: summarize this chapter, summarize the book, "
+                "exam notes for chapter two, or ask any question, "
+                "for example: what is photosynthesis."
             ),
+        )
+
+    if intent == "summarize":
+        return await _summarize_command(db, params, books, audiobook_id, file_id)
+
+    if intent == "ask":
+        return await _ask_command(
+            db, user, params.get("question") or text, books, audiobook_id, file_id, redis, llm
         )
 
     if intent == "unknown":

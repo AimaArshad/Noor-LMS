@@ -49,7 +49,7 @@ def _get_model():
         return _model
 
 
-def transcribe_audio(audio_bytes: bytes) -> str:
+def transcribe_audio(audio_bytes: bytes, suffix: str = ".wav") -> str:
     """Transcribe raw audio bytes and return the English transcript.
 
     Writes the bytes to a temporary file (faster-whisper needs a path),
@@ -58,6 +58,7 @@ def transcribe_audio(audio_bytes: bytes) -> str:
     Args:
         audio_bytes: Raw audio bytes in any format ffmpeg can read
                      (WAV, WebM, MP3, OGG …).
+        suffix: File extension of the upload (helps the decoder pick the container).
 
     Returns:
         Transcribed text, stripped of leading/trailing whitespace.
@@ -68,7 +69,6 @@ def transcribe_audio(audio_bytes: bytes) -> str:
     model = _get_model()
 
     # Write to a temp file — faster-whisper needs a seekable file path
-    suffix = ".wav"  # most likely upload format; ffmpeg handles others too
     with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
         tmp.write(audio_bytes)
         tmp_path = tmp.name

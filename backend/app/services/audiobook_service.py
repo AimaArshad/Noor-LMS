@@ -56,6 +56,7 @@ logger = logging.getLogger("educonnect.audiobooks")
 AUDIOBOOK_MIMES = {
     "application/pdf",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     "text/plain",
 }
 
@@ -150,7 +151,7 @@ class AudiobookService:
 
         Rules (teacher endpoint):
         - File must exist and have been uploaded by this teacher.
-        - MIME must be PDF / DOCX / TXT.
+        - MIME must be PDF / DOCX / PPTX / TXT.
         - Classroom must not be archived.
         """
         from app.services.guards import ensure_not_archived
@@ -165,7 +166,7 @@ class AudiobookService:
         if file.mime_type not in AUDIOBOOK_MIMES:
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_ENTITY,
-                "Only PDF, DOCX and TXT files can be turned into audiobooks",
+                "Only PDF, DOCX, PPTX and TXT files can be turned into audiobooks",
             )
         return file
 
@@ -454,6 +455,7 @@ class AudiobookService:
 
         return AudiobookManifest(
             id=ab.id,
+            file_id=ab.file_id,
             title=ab.title,
             status=ab.status,
             error=ab.error,

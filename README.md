@@ -1,186 +1,417 @@
 # Noor LMS
 
 A Google-Classroom-style learning platform with an **accessibility mode for blind students**.
-Teachers upload PDF / DOCX / TXT material; the system turns it into chapter-organised audio
-(an "audiobook") with free, open-source text-to-speech; students listen in the app and control
-everything **by voice or keyboard**. English only.
+Teachers upload PDF / DOCX / PPTX / TXT material. The system turns it into chapter-organised audio
+(an "audiobook") with free, open-source text-to-speech, and into **spoken summaries and answers**
+(a NotebookLM-style study assistant). Students listen, ask questions and navigate **by voice or keyboard**.
 
-> **Status:** audiobook pipeline, voice backend, teacher screens, student player and app-wide voice
-> navigation are implemented. Open items are listed in [Roadmap](#14-roadmap-and-known-limitations).
+> **Status:** English is complete. **Urdu voice (TTS) and Urdu OCR are being built on a teammate's branch**
+> (`feature/notes-ocr-rag`) and will be merged next. Everything marked *(planned)* below is not in the code yet.
 
 ---
 
-## 1. What is implemented
+## Contents
 
-- **Core LMS:** auth (JWT; roles admin / teacher / student), classrooms (join codes, archive), announcements,
-  assignments, materials, quizzes, comments, notifications, to-do, file uploads.
-- **Audiobook pipeline (backend):**
-  1. A teacher uploads a file and creates an audiobook in a classroom.
-  2. A Celery worker extracts the structure. PDFs with bookmarks use them; PDFs without bookmarks use chapter-opener
-     pages ("After studying this chapter...") and the Contents page; numbered ALL-CAPS headings become topics. DOCX uses
-     headings, TXT uses "Chapter N" lines. Images are skipped (no OCR).
-  3. Text is split into ~800-1500 character segments, each synthesised with **Piper** (espeak-ng fallback) and stored as MP3.
-     Segments become playable progressively while the book is still building.
-  4. The API serves a manifest (chapters, topics, segments, durations), segment audio (HTTP Range), search and playback progress.
-- **Voice backend:** `POST /api/v1/voice/command` turns a sentence into an action (play, pause, stop, forward/backward 30 s,
-  faster/slower, next/previous chapter, go to chapter / topic / page) with fuzzy book matching (rapidfuzz) and a spoken reply
-  (including "not found" messages). `POST /api/v1/voice/transcribe` is a server fallback for speech-to-text (faster-whisper).
-- **Frontend:**
-  - Teacher: classroom **Audiobooks** tab with upload form (PDF/DOCX/TXT, 25 MB), progress bar, status badge, polling,
-    Rebuild and Delete.
-  - Student: **Audiobooks** library (`/audiobooks`) and **player** (`/audiobooks/:id`): sequential playback, chapter/topic list,
-    +/-30 s across segments, speed 0.75x-2x, resume position, keyboard shortcuts.
-  - **Voice:** header toggle "A11y: on/off", microphone button and the `V` key. Browser speech recognition first, server
-    Whisper as fallback. Spoken replies use the browser's speech synthesis.
-  - App-wide voice navigation: "open audiobooks", "go home", "open my classes", "play physics 2nd year" from any page.
+1. [Features](#1-features)
+2. [Tech stack](#2-tech-stack)
+3. [Repository layout](#3-repository-layout)
+4. [How the study assistant works](#4-how-the-study-assistant-works)
+5. [Prerequisites](#5-prerequisites)
+6. [Configuration (.env)](#6-configuration-env)
+7. [Run with Docker](#7-run-with-docker)
+8. [Run locally (no Docker for the app)](#8-run-locally-no-docker-for-the-app)
+9. [Run the tests](#9-run-the-tests)
+10. [User guide](#10-user-guide)
+11. [Voice commands (English and Urdu)](#11-voice-commands-english-and-urdu)
+12. [API overview](#12-api-overview)
+13. [Troubleshooting](#13-troubleshooting)
+14. [Known limitations and what to add next](#14-known-limitations-and-what-to-add-next)
+15. [Deploy on AWS](#15-deploy-on-aws)
+16. [Deploy on Azure (outline)](#16-deploy-on-azure-outline)
+17. [Git workflow](#17-git-workflow)
+18. [Demo-day checklist](#18-demo-day-checklist)
+
+---
+
+## 1. Features
+
+**Core LMS**
+- Auth (JWT; roles admin / teacher / student), classrooms with join codes and archiving, announcements, assignments,
+  materials, quizzes (with retakes and manual grading), comments, notifications (WebSocket), to-do list, file uploads.
+
+**Audiobooks (accessibility)**
+- A teacher uploads a file and creates an audiobook. A Celery worker extracts chapters / topics / pages, splits the text into
+  ~800-1500 character segments and synthesises each with **Piper** (espeak-ng fallback) to MP3. Segments become playable
+  while the book is still building.
+- Manifest, segment audio (HTTP Range), search and playback progress (resume where you left off).
+- Supported files: PDF (born-digital), DOCX, PPTX, TXT.
+
+**Study assistant (new)**
+- **Summaries** of a whole document or one chapter, in three modes: *brief*, *detailed* and *exam revision* (key points).
+  Summaries are generated in the background, cached in the database and **read aloud** with Piper.
+- **Spoken questions and answers.** The student speaks a question; the answer is grounded in the class documents and
+  read aloud. If the documents do not cover the question, the assistant answers from general knowledge and says
+  **"This is outside the provided material."**
+- **Free-tier LLMs with automatic fallback:** Groq, Gemini, DeepSeek and local Ollama, tried in the order you configure.
+- **Safety:** per-user daily token budget (Redis), rate limits, document text treated as untrusted (prompt-injection guard),
+  and `422 "extraction unavailable"` when a file has no readable text (the model is never asked to guess).
+- Study tab in every classroom, and a study panel inside the audiobook player.
+
+**Voice and keyboard**
+- Header toggle "A11y", microphone button and the `V` key. Browser speech recognition first, server Whisper as fallback.
+- Navigation, playback, summarising and asking questions by voice (see [section 11](#11-voice-commands-english-and-urdu)).
+
+**Bug fixes made while building the study assistant**
+- Text extraction: no 2000-character page cap, DOCX tables and text around page breaks kept, UTF-8 BOM handling,
+  PPTX support, images/audio/zip are rejected instead of being decoded as text.
+- Segmenter: sentences without punctuation are word-wrapped so a segment never exceeds the TTS limit.
+- TTS: clearer errors when ffmpeg is missing or blocked, empty-audio check, 120 s timeout, Windows event-loop fallback.
+- Speech-to-text now receives the real audio file type from the browser.
 
 ## 2. Tech stack
 
 | Layer | Technology |
 |---|---|
-| Backend | FastAPI, SQLAlchemy 2.0 (async), Alembic, PostgreSQL 16 (`pg_trgm`), Redis 7, Celery |
+| Backend | FastAPI, SQLAlchemy 2.0 (async), Alembic, PostgreSQL 16 (`pg_trgm`, optional `pgvector`), Redis 7, Celery |
 | Audio | Piper TTS (`piper-tts`), espeak-ng fallback, ffmpeg / ffprobe |
-| Voice | rapidfuzz (command matching), faster-whisper `base.en` (int8, CPU) for server transcription |
+| Voice | rapidfuzz + regex intent parser, faster-whisper `base.en` (int8, CPU) |
+| LLM | Groq, Gemini, DeepSeek (OpenAI-compatible APIs) and Ollama (local), through one `LLMRouter` |
 | Frontend | React 19, TypeScript, Vite, Tailwind, TanStack Query, Vitest |
 | Packaging | Docker Compose (postgres, redis, backend, worker, frontend) |
 
 ## 3. Repository layout
 
 ```text
-Noor-LMS/
-  backend/    FastAPI app, Alembic migrations, tests, Dockerfile, requirements*.txt
-  frontend/   React + Vite app (Dockerfile + nginx.conf)
-  docs/
-  docker-compose.yml
+educonnect/
+  README.md  AGENTS.md  docker-compose.yml
+  backend/
+    app/
+      main.py                     FastAPI app, middleware, error handlers
+      core/                       config, errors, openapi tags, file_access.py (require_file_access), security
+      api/v1/routers/             auth, classrooms, files, audiobooks, quizzes, voice, accessibility, study, ...
+      models/                     SQLAlchemy models (file_extraction, document_chunk, document_summary, ...)
+      schemas/                    Pydantic request/response models (study.py, voice.py, ...)
+      services/
+        structure_extraction.py   born-digital PDF/DOCX/PPTX/TXT -> chapters, topics, pages
+        text_extraction_service.py  extraction + (teammate) OCR fallback -> FileExtraction
+        chunk_service.py          ~800-char chunks with overlap -> document_chunks
+        llm_service.py            LLMRouter: Groq / Gemini / DeepSeek / Ollama, budget, errors
+        study_service.py          retrieval (BM25, optional pgvector), grounded answers, speakable text
+        summary_service.py        background summaries, map-reduce for long documents, caching
+        voice_parser.py / voice_command_service.py   intents and replies
+        tts_service.py            Piper provider (LocalTTSProvider), ffmpeg transcode
+        audiobook_service.py, segmenter.py, transcription_service.py, ...
+      worker/                     Celery app and audiobook task
+    alembic/versions/             0001 init ... 0005 extraction+chunks, 0006 document_summaries
+    tests/                        pytest suite (needs PostgreSQL)
+    requirements.txt  requirements-dev.txt  Dockerfile  .env.example
+  frontend/
+    src/
+      features/                   audiobooks, study, classrooms, quizzes, ... (one folder per area)
+      voice/                      VoiceProvider, voiceClient, useSpeak
+      pages/  routes/  lib/  components/
+  docs/                           deployment notes
+  prompts/                        the phase prompts used to build the project
 ```
 
-## 4. Prerequisites
+## 4. How the study assistant works
 
-- Git, Docker Desktop, Python 3.11 or 3.12 (Docker image uses 3.11)
-- **Node.js 22.12 or newer** (Vite 8 / Vitest 5 do not work on Node 20)
-- **Google Chrome** for voice control (browser speech recognition). Edge is not recommended for the demo.
-- Only to run the Celery worker outside Docker: ffmpeg and (optionally) espeak-ng on PATH
-
-## 5. Clone
-
-```powershell
-git clone https://github.com/AimaArshad/Noor-LMS.git
-cd Noor-LMS
-git checkout feature-fullstack-ai
+```text
+upload file -> text extraction (born-digital first, teammate OCR only for scanned files)
+            -> chunks (document_chunks)  -> keyword (BM25) or vector search
+student asks (voice/text) -> retrieve best chunks -> LLMRouter (provider order from .env)
+            -> plain speakable text -> browser speech / Piper reads it aloud
+summary request -> background job -> map-reduce over the text -> stored in document_summaries -> polled -> read aloud
 ```
 
-## 6. Run the whole app with Docker (recommended for the demo)
+- **Provider order** is set per task: `LLM_CHAT_PROVIDERS` (questions) and `LLM_SUMMARY_PROVIDERS` (summaries).
+  A provider without a key is skipped; a failing provider falls through to the next one.
+- **Local-only use (no internet):** install [Ollama](https://ollama.com), run `ollama pull qwen3:4b` and set
+  `OLLAMA_ENABLED=true`, `OLLAMA_MODEL=qwen3:4b`. On a laptop without a GPU it answers in tens of seconds, so answers are kept short.
+- **Errors:** no provider configured -> 503; token budget used -> 429; no readable text -> 422 "extraction unavailable".
+
+## 5. Prerequisites
+
+- Git, Docker Desktop, Python 3.12 (3.11 works), **Node.js 22.12+**
+- **Google Chrome** for voice control
+- Free API keys (optional but recommended): <https://console.groq.com> and <https://aistudio.google.com>
+- Only to run the Celery worker outside Docker: ffmpeg (and optionally espeak-ng) on PATH
+
+## 6. Configuration (.env)
+
+Copy `backend/.env.example` to `backend/.env` and fill it in. **Never commit `.env`** (it is git-ignored).
+
+| Variable | Meaning |
+|---|---|
+| `DATABASE_URL` | `postgresql+asyncpg://user:pass@host:5432/db`. On Windows with the `uv` Python add `?ssl=disable` for local databases |
+| `REDIS_URL`, `CELERY_BROKER_URL` | Redis for cache / budget and the Celery queue |
+| `SECRET_KEY` / `JWT_SECRET` | Long random string in production |
+| `GROQ_API_KEY`, `GEMINI_API_KEY`, `DEEPSEEK_API_KEY` | Any one is enough |
+| `LLM_CHAT_PROVIDERS` / `LLM_SUMMARY_PROVIDERS` | e.g. `groq,gemini,deepseek,ollama` |
+| `OLLAMA_ENABLED`, `OLLAMA_BASE_URL`, `OLLAMA_MODEL` | Local model (from Docker use `http://host.docker.internal:11434`) |
+| `LLM_DAILY_TOKEN_BUDGET` | Tokens per user per day (default 300000) |
+| `STUDY_RATE_LIMIT` | Default `20/minute` |
+
+## 7. Run with Docker
 
 ```powershell
 docker compose build
 docker compose up -d postgres redis backend worker
 docker compose ps                                       # all Up / healthy
-docker compose exec backend alembic upgrade head        # first run / after new migrations
+docker compose exec backend alembic upgrade head        # first run and after new migrations
 ```
 
-- API + Swagger: <http://localhost:8000/docs>
-- Logs: `docker compose logs -f backend`, `docker compose logs -f worker`
-- Stop: `docker compose stop` (keeps data). **Never run `docker compose down -v`** (it deletes the database and all audio).
+- API and Swagger: <http://localhost:8000/docs>. Logs: `docker compose logs -f backend` / `worker`.
+- Stop with `docker compose stop` (keeps data). **Never run `docker compose down -v`**: it deletes the database and audio.
+- Code is baked into the images: after changing backend code or `requirements.txt` run
+  `docker compose build backend worker` then `docker compose up -d backend worker`.
 - Do not run a local `uvicorn` on port 8000 while the Docker backend runs.
-- Code is baked into the images: after changing backend code run `docker compose build backend worker` then
-  `docker compose up -d backend worker`.
-- Volumes: `educonnect_audiobook_audio` (MP3s), `educonnect_tts_cache`, `educonnect_piper_voices`, `educonnect_whisper_cache`,
-  uploads, Postgres data.
 
-Frontend (dev server, separate terminal):
+Frontend (separate terminal):
 
 ```powershell
 cd frontend
-node -v                         # 22.12 or newer
 npm install
-copy .env.example .env          # API URL
-npm run dev                     # http://localhost:5173  (open in Chrome)
+copy .env.example .env        # API URL
+npm run dev                   # http://localhost:5173  (open in Chrome)
 ```
 
-## 7. Run the backend locally instead of in Docker
+## 8. Run locally (no Docker for the app)
 
 ```powershell
-docker compose up -d postgres redis
+docker compose up -d postgres redis        # only the databases
 cd backend
-python -m venv .venv
+python -m venv .venv                       # or: uv venv --python 3.12
 .venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-copy .env.example .env
-alembic upgrade head
-uvicorn app.main:app --reload
+pip install -r requirements.txt -r requirements-dev.txt     # or: uv pip install ...
+copy .env.example .env                     # then add your keys
+python -m alembic upgrade head
+python -m uvicorn app.main:app --reload --reload-dir app
 ```
 
-The API and the Celery worker must run in the **same environment** (both Docker or both local): they share a queue
-through Redis but not their file storage. Local worker: `celery -A app.worker.celery_app worker --loglevel=info -P solo`
-(needs ffmpeg and the Piper voice files).
+Always use `python -m alembic` / `python -m pytest` so the virtual environment's copy runs.
+The API and the Celery worker must run in the **same environment** (both Docker or both local).
+Local worker: `celery -A app.worker.celery_app worker --loglevel=info -P solo` (needs ffmpeg and the Piper voice files).
 
-Pinned dependencies that matter: `bcrypt==4.0.1` (passlib), `av>=14,<16` (faster-whisper; `av` 19 breaks it),
-`requirements.txt` must be saved as UTF-8.
+Pinned on purpose: `bcrypt==4.0.1` (passlib), `av>=14,<16` (faster-whisper). `requirements.txt` must stay UTF-8.
 
-## 8. Tests
+## 9. Run the tests
 
 ```powershell
-# backend (PostgreSQL must be running), from backend/ with the venv active
-pytest -q
-pytest tests/test_audiobook_api.py tests/test_voice_parser.py tests/test_voice_api.py -q
-alembic check                    # must print "No new upgrade operations detected."
+# backend, from backend/ with the venv active (PostgreSQL + Redis running)
+python -m pytest -q
+python -m alembic check          # must print "No new upgrade operations detected."
 
 # frontend, from frontend/
 npx vitest run
-npm run build                    # type-checks (tsc -b) and builds
+npm run build                    # type-check (tsc -b) and build
 ```
 
-## 9. Using the app
+- The test database is `educonnect_test`; tests never touch your dev database.
+- pgvector is optional: if the extension is missing the tests skip the embedding column and use keyword search.
+- `test_real_synthesis_produces_mp3` needs a working ffmpeg; on locked-down Windows machines it can fail with "Access is denied".
+
+## 10. User guide
 
 **Teacher**
-1. Register as `teacher`, create a class, open it, click the **Audiobooks** tab.
-2. Upload a PDF/DOCX/TXT and give it a title. The card shows Queued -> Extracting -> Synthesizing -> Ready with a progress bar.
-   Large books take long (a 186-page physics book: about 80 minutes for 346 minutes of audio). Short files take about a minute.
+1. Register as `teacher`, create a class, share the join code.
+2. **Audiobooks** tab: upload a PDF / DOCX / PPTX / TXT (25 MB max) and a title. Status goes Queued -> Extracting ->
+   Synthesizing -> Ready. Short files take about a minute; a 186-page book about 80 minutes.
 3. **Rebuild** re-queues a failed book; **Delete** removes it and its audio.
 
 **Student**
-1. Join the class with the code, then use **Audiobooks** in the top menu (or the class's Audiobooks tab) and press **Play**.
-2. Player: Space play/pause, Left/Right skip 30 s, `[` / `]` slower/faster, `N` / `P` next/previous chapter, `V` voice.
-   Chapters and topics are listed below the controls. The position is saved every 10 s and restored on the next visit.
+1. Join the class with the code. Use **Audiobooks** in the top menu and press **Play**.
+2. Player shortcuts: Space play/pause, Left/Right skip 30 s, `[` `]` slower/faster, `N` / `P` next/previous chapter, `V` voice.
+3. **Study tab** (inside a class): pick a document, press **Summarize** (choose brief, detailed or exam), then **Read aloud**.
+   Type or speak a question and press **Ask**. Answers marked "outside the provided material" come from general knowledge.
+4. Turn on **A11y** in the header for spoken feedback and voice control.
 
-### Voice commands (turn on **A11y**, press `V` or the microphone, then speak)
+## 11. Voice commands (English and Urdu)
 
-| Anywhere | Inside a book |
+Turn on **A11y**, press **V** (or click the microphone), wait a moment, then say **one** command. Say "help" at any time.
+
+### English (working now)
+
+| Say | What happens |
 |---|---|
-| "open audiobooks" / "what audiobooks do I have" | "play" / "pause" / "stop" / "resume" |
-| "play physics 2nd year" | "forward" / "backward" (30 seconds) |
-| "go home", "open my classes", "open to do" | "faster" / "slower" |
-| "help" | "next chapter" / "previous chapter" |
-| | "go to chapter two", "play topic kinetic theory", "play page 23" |
-| | "go to physics chapter 2 class 1st year" |
+| "open audiobooks" / "what audiobooks do I have" | Opens the list and reads the titles |
+| "play physics 2nd year" | Opens that book and plays it |
+| "go home" / "open my classes" / "open to do" | Navigation |
+| "help" | Reads the command list |
+| "play" / "resume" | Starts or continues |
+| "pause" / "stop" | Pauses |
+| "forward" / "backward" | Skips 30 seconds |
+| "faster" / "slower" | Speed 0.75x to 2x |
+| "next chapter" / "previous chapter" | Jumps between chapters |
+| "go to chapter two" | Jumps to chapter 2 |
+| "go to physics chapter 2 class 1st year" | Chapter 2 of the matching book |
+| "play topic kinetic theory" | Jumps to that topic |
+| "go to page 23" | Jumps to a page |
+| "summarize this" / "give me a summary" | Brief summary of the open file or book, read aloud |
+| "summarize chapter two" | Summary of chapter 2 |
+| "summarize in detail" | Detailed summary |
+| "exam notes" / "key points" / "revise this" | Exam-revision summary |
+| "what is this chapter about" | Brief summary |
+| "ask what is Newton's second law" | Spoken answer from the document |
+| "what is ..." / "why ..." / "how ..." / "explain ..." / "define ..." | Any question is answered the same way |
+| "I have a question ..." / "question: ..." | Question |
 
-Spoken replies, including "not found" messages, come from the backend. The microphone needs a secure context
-(`localhost` is fine; production must use HTTPS).
+If nothing is found the assistant says so aloud. Questions the documents cannot answer are answered from general knowledge and
+announced as "outside the provided material". Long answers can take 10-60 seconds on a slow local model; the assistant says
+"One moment, I am working on it." first.
 
-## 10. Try the API in Swagger (<http://localhost:8000/docs>)
+### Urdu *(planned: teammate branch, not in this code yet)*
 
-1. Register and log in, click **Authorize** (tokens expire after 15 minutes).
-2. `POST /classrooms`, `POST /files/upload`, then `POST /classrooms/{id}/audiobooks` with `{"file_id": "...", "title": "..."}`.
-3. `GET /audiobooks` until `ready`; `GET /audiobooks/{id}/manifest`; `GET /audiobooks/{id}/segments/0/audio`.
-4. `POST /voice/command` with `{"text": "go to chapter two in physics 2nd year"}`. **Do not** send Swagger's placeholder
-   `3fa85f64-...` as `audiobook_id`; delete the field or use a real id.
-5. Copy audio to your PC: `docker compose cp worker:/app/storage/audiobooks/<id> .\audio`.
+Urdu voice replies and Urdu OCR come with the teammate's merge. The API already **accepts `language="ur"`** in
+`/voice/command` (default stays `"en"` and replies stay English until then). Proposed Urdu phrases to implement and test:
 
-## 11. Demo-day checklist
+| Urdu (proposed) | Meaning |
+|---|---|
+| "khulasa sunao" | Summarize this |
+| "bab do ka khulasa" | Summarize chapter two |
+| "sawal poochna hai" | I have a question |
+| "shuru karo" / "ruko" | Play / pause |
+| "agla bab" / "pichla bab" | Next / previous chapter |
+| "tez" / "aahista" | Faster / slower |
+| "madad" | Help |
 
-Do this 30 minutes before:
+(Urdu script versions will be added together with the Urdu speech-recognition language setting `ur-PK`.)
 
-1. Start Docker Desktop, then `docker compose up -d postgres redis backend worker`; `docker compose ps` shows everything Up.
-2. `cd frontend; npm run dev`; open <http://localhost:5173> in **Chrome**.
-3. Log in as the student, open **Audiobooks**: books show **Ready**. Press Play once to confirm sound.
-4. Turn on **A11y**, allow the microphone, press `V` and say "help".
-5. Have a teacher account ready and a **short** (1-2 page) file for a live upload (about a minute). Do not upload a large book live.
-6. Close other tabs that use the microphone. Use speakers or headphones at moderate volume.
+### Keyboard (no voice needed)
+Space play/pause - Left/Right skip 30 s - `[` `]` slower/faster - `N` / `P` chapters - `V` voice.
 
-Suggested flow (about 5 minutes): teacher uploads the short file and the status changes to Ready -> log in as the student ->
-"open audiobooks" -> "play physics 2nd year" -> "go to chapter two" -> "forward" -> "faster" -> "pause" -> reload and show resume.
+### Known voice gaps
+"where am I" is recognised but does not read the position yet. Quizzes by voice, "read the summary again" and a dedicated
+"stop reading" command are planned (see section 14); say "stop" or press the microphone to interrupt speech for now.
 
-## 12. Git workflow
+## 12. API overview
+
+Interactive docs at <http://localhost:8000/docs>. Main study endpoints (all need a logged-in user):
+
+| Method and path | Purpose |
+|---|---|
+| `GET /api/v1/study/classrooms/{id}/sources` | Documents of a class that can be studied |
+| `POST /api/v1/study/files/{file_id}/summary` | Start or fetch a summary (`202` while pending) |
+| `GET /api/v1/study/files/{file_id}/summary` | Poll the summary |
+| `POST /api/v1/study/ask` | Ask a question (optionally with `file_id`) |
+| `POST /api/v1/voice/command` | Voice sentence -> action and spoken reply (now includes summarize / ask) |
+| `POST /api/v1/voice/transcribe` | Server speech-to-text fallback |
+| `POST /api/v1/accessibility/tts` | Piper synthesis (used to read summaries aloud) |
+
+Do not send Swagger's placeholder `3fa85f64-...` as an id.
+
+## 13. Troubleshooting
+
+| Symptom | Cause / fix |
+|---|---|
+| Login shows "Cannot reach the server" (`ERR_EMPTY_RESPONSE`) | A crashed Docker backend holds port 8000 (often a missing package in an old image). `docker compose build backend worker && docker compose up -d`, or stop the containers and run uvicorn locally. Only one backend on port 8000. |
+| `Fatal error in launcher ... C:\Python312\python.exe` | Old global `pytest.exe`/`alembic.exe`. Use `python -m pytest` / `python -m alembic` inside the activated venv. |
+| `OPENSSL_Applink` and the process dies | asyncpg SSL negotiation crashes some Windows Python builds. Add `?ssl=disable` to a local `DATABASE_URL`. |
+| `Can't locate revision 'xxxx'` in Alembic | The database was migrated on another branch. Use a fresh database or merge the branches and their migration heads. |
+| Study tab: "No AI provider is configured" (503) | Set `GROQ_API_KEY` or `GEMINI_API_KEY` (or enable Ollama) and restart the backend. |
+| "extraction unavailable" (422) | The file has no readable text (scanned PDF). It needs OCR (teammate branch). |
+| Answers are slow or time out | Local CPU model: use a cloud provider first in `LLM_CHAT_PROVIDERS`, or a smaller model. |
+| `type "vector" does not exist` / `$libdir/vector` | pgvector is not installed in Postgres. It is optional; keyword search is used. |
+| Register returns 500 ("72 bytes") | `bcrypt` 5.x vs passlib; keep `bcrypt==4.0.1`. |
+| Audiobook stays `queued` | Backend cannot reach Redis or the worker is down; check `docker compose logs worker`. |
+| Audiobook `failed` | `GET /audiobooks` shows the error; fix it, then `POST /audiobooks/{id}/rebuild`. |
+| Whisper crashes with `metadata_errors` | `pip install "av>=14,<16"`. |
+| Voice does nothing | Use Chrome, allow the microphone, turn on **A11y**. HTTPS is required outside localhost. |
+| `Token has expired` | Access tokens last 15 minutes; log in again. |
+| `Cannot find native binding` on `npm install` | Node too old; install 22.12+. |
+
+## 14. Known limitations and what to add next
+
+**Next step (already planned): merge the teammate branch** `feature/notes-ocr-rag`: OCR for scanned documents
+(`ocr_service.extract_text`), Urdu OCR, Urdu Piper voices, embeddings for vector search. Merge steps: resolve the two Alembic heads
+(`alembic merge`), keep **one** `FileExtraction` model and one `file_extractions` table, then run the tests.
+
+**Can be added later**
+- Urdu: voice commands, replies, summaries and answers in Urdu, speech recognition in `ur-PK`.
+- Quiz generation by voice ("quiz me on this") from a document, including private practice quizzes for students.
+- Spoken answers rendered by the server with Piper (`ask-and-speak`) instead of the browser voice.
+- Monthly/global LLM token budget and an admin usage page; per-user usage history.
+- "read the summary again" and "stop reading" voice commands; "where am I".
+- Flash cards and an exam planner; study progress per student; teacher view of what students asked (with consent).
+- Students requesting audio for a single chapter; skipping cover/contents pages in audiobooks.
+- Stale-build recovery for audiobooks, notification WebSocket fix.
+- CI (GitHub Actions), browser end-to-end tests, axe accessibility checks, dependency lock file.
+- S3 storage backend, HTTPS/CDN for the frontend, structured monitoring (CloudWatch / OpenTelemetry).
+- Images inside documents: image description with a vision model.
+
+**Known limitations**
+- Scanned PDFs and images need OCR (not on this branch).
+- Summaries of very long books call the model several times (map-reduce); the first summary can take minutes on a local model.
+- The free-tier LLM limits (requests/minute, tokens/day) apply; the router falls back to the next provider.
+- The test `test_real_synthesis_produces_mp3` can fail on Windows when ffmpeg is blocked.
+
+## 15. Deploy on AWS
+
+Recommended architecture (check names, instance sizes and prices in the AWS console before use):
+
+| Component | AWS service |
+|---|---|
+| Container images | Amazon ECR |
+| API | ECS on Fargate behind an Application Load Balancer (port 8000, health check `/api/v1/health` or `/docs`) |
+| Celery worker | A second ECS service from the **same image**, no load balancer, command `celery -A app.worker.celery_app worker --loglevel=info` |
+| Database | Amazon RDS for PostgreSQL 16 (`pg_trgm`; `pgvector` is available on RDS if you want vector search) |
+| Redis (cache, token budget, Celery broker) | Amazon ElastiCache for Redis (TLS) |
+| Uploads and audio | Amazon EFS mounted into **both** API and worker tasks (they must see the same files) |
+| Frontend | S3 bucket + CloudFront (build with `npm run build`) or an nginx container on ECS |
+| HTTPS | AWS Certificate Manager certificate on the ALB and CloudFront (the microphone needs HTTPS) |
+| Secrets | AWS Secrets Manager / SSM Parameter Store -> ECS task environment |
+| Logs | CloudWatch Logs |
+
+Steps:
+
+1. **Network:** a VPC with two public subnets (ALB) and two private subnets (ECS, RDS, ElastiCache, EFS). Security groups:
+   ALB -> API on 8000; API/worker -> RDS 5432, Redis 6379, EFS 2049.
+2. **Images:**
+   ```powershell
+   aws ecr create-repository --repository-name noor-backend
+   aws ecr get-login-password | docker login --username AWS --password-stdin <account>.dkr.ecr.<region>.amazonaws.com
+   docker build -t noor-backend ./backend
+   docker tag noor-backend:latest <account>.dkr.ecr.<region>.amazonaws.com/noor-backend:1
+   docker push <account>.dkr.ecr.<region>.amazonaws.com/noor-backend:1
+   ```
+3. **Data services:** create RDS PostgreSQL (database `educonnect`), ElastiCache Redis (in-transit encryption -> `rediss://`), and an EFS file system with an access point.
+   In RDS run `CREATE EXTENSION IF NOT EXISTS pg_trgm;` (and `vector` if you use it).
+4. **Task definitions** (API and worker, same image): environment `DATABASE_URL`, `REDIS_URL`, `CELERY_BROKER_URL`, `SECRET_KEY`,
+   `CORS_ORIGINS` (your frontend URL), `ENVIRONMENT=production`, `GROQ_API_KEY`, `GEMINI_API_KEY`, `LLM_*` (from Secrets Manager).
+   Mount EFS at the paths of `STORAGE_DIR`, `AUDIOBOOK_AUDIO_DIR` and `TTS_CACHE_DIR` in both tasks. Start with 2 vCPU / 4 GB for the worker
+   (Piper and Whisper are CPU heavy) and measure.
+5. **Migrations:** run once as a one-off task: `python -m alembic upgrade head` (override the command of the API task definition).
+6. **Services:** ECS service for the API (desired count 1-2) attached to the ALB target group; ECS service for the worker (count 1).
+7. **Frontend:** `VITE_API_URL=https://api.yourdomain.com npm run build`, upload `dist/` to S3, serve through CloudFront with an ACM certificate.
+   Add your frontend origin to `CORS_ORIGINS`.
+8. **DNS:** Route 53 records for the frontend (CloudFront) and `api.` (ALB).
+
+Things that bite if forgotten:
+- Ollama is not practical on Fargate (no GPU): rely on Groq/Gemini/DeepSeek keys in production.
+- API and worker must share the same EFS paths; mismatched UID/GID causes permission errors.
+- Whisper downloads its model on first use: put the model cache on EFS or bake it into the image.
+- Use `rediss://` for ElastiCache with TLS; keep a long Celery visibility timeout for the audiobook task.
+- Rotate any API key that was ever pasted in a chat or committed.
+
+A simpler (cheaper) option for a demo: one EC2 instance (4 vCPU / 8 GB) with Docker Compose, an Elastic IP, Caddy or nginx with
+Let's Encrypt for HTTPS, and the same `docker-compose.yml`.
+
+## 16. Deploy on Azure (outline)
+
+| Component | Azure service |
+|---|---|
+| Images | Azure Container Registry |
+| API | Azure Container Apps (external ingress, port 8000) |
+| Celery worker | Second Container App, no ingress, same image |
+| Database | Azure Database for PostgreSQL - Flexible Server (allow `PG_TRGM` in `azure.extensions`) |
+| Redis | Azure Managed Redis (TLS, `rediss://`) |
+| Uploads + audio | Azure Files share mounted into both apps |
+| Frontend | Azure Static Web Apps or an nginx container |
+| Secrets | Key Vault / Container Apps secrets |
+
+See `docs/DEPLOY-AZURE.md` and `docs/azure-deploy.md` for details.
+
+## 17. Git workflow
 
 ```powershell
 git status
@@ -189,110 +420,17 @@ git commit -m "feat(scope): short description"
 git push
 ```
 
-Check that `git status` shows no `.env`, `storage/`, `*.mp3`, `physics_audio/` or helper scripts before committing.
+Check that `git status` shows no `.env`, `storage/`, `*.mp3`, `physics_audio/`, `.venv/`, `node_modules/` or helper scripts before committing.
 
-## 13. Troubleshooting
+## 18. Demo-day checklist
 
-| Symptom | Cause / fix |
-|---|---|
-| Register returns 500 ("password cannot be longer than 72 bytes") | `bcrypt` 5.x vs `passlib`; keep `bcrypt==4.0.1`. |
-| Audiobook stays `queued` | The backend cannot reach Redis, or the worker is down. Backend needs `CELERY_BROKER_URL=redis://redis:6379/2`; check `docker compose logs worker`. |
-| Audiobook `failed` | `GET /audiobooks` shows the `error` text. Fix the cause, then `POST /audiobooks/{id}/rebuild`. |
-| Rebuild returns 409 | The book is queued/extracting/synthesizing. Delete it and upload again (stale-state fix is on the roadmap). |
-| Whisper crashes with `metadata_errors` | `av` 19 installed. `pip install "av>=14,<16"`. |
-| Voice says "open an audiobook first" | No book is open and none was named. Say "play physics 2nd year", or open a book first. |
-| Voice does nothing in Edge or Firefox | Use Chrome; other browsers use the slower server fallback or have no speech recognition. |
-| Voice does nothing after pressing `V` | Check microphone permission (lock icon in the address bar) and that **A11y** is on. |
-| Player says "still being prepared" | That part of the book is not synthesised yet. It retries automatically every 5 seconds. |
-| `docker compose` backend unreachable after `taskkill` of a PID | The Docker port forwarder was killed. `docker compose up -d --force-recreate backend` (or restart Docker Desktop). |
-| `Token has expired` | Tokens last 15 minutes; log in again. |
-| Console: `WebSocket ... /ws/notifications failed` | Notifications bell only; does not affect audio or voice. |
-| `Cannot find native binding` on `npm install` | Node too old; install 22.12+. |
-| Manifest/progress/search return 404 | You used the file id; use the audiobook id. |
+1. Start Docker Desktop, then `docker compose up -d postgres redis backend worker`; `docker compose ps` shows everything Up.
+2. `cd frontend; npm run dev`; open <http://localhost:5173> in **Chrome**.
+3. Log in as the student, open **Audiobooks**; press Play once to confirm sound.
+4. Open a class **Study** tab: summarize a short document and ask one question (check your API key works beforehand).
+5. Turn on **A11y**, allow the microphone, press `V` and say "help".
+6. Have a teacher account and a **short** file for a live upload (about a minute). Do not upload a large book live.
+7. Close other tabs that use the microphone. Use speakers or headphones at moderate volume.
 
-## 14. Roadmap and known limitations
-
-- **Scanned (image-only) documents** need OCR; they are marked "Needs OCR". Images inside documents are skipped.
-- Cover, credits and the Contents page of a book are still read before chapter 1 (planned: skip pages before the first chapter).
-- Topic titles of OCR-quality PDFs can contain noise.
-- Only teachers can create audiobooks. **Planned:** students request audio for a file in their class (needs a permission change,
-  rate limiting and a "generate this chapter first" option so a student does not wait for a whole book).
-- Planned: stale-build recovery (rebuild after 30 minutes), voice not-found wording, **CI** (GitHub Actions), browser end-to-end tests
-  and axe accessibility checks, dependency lock file, notification WebSocket fix.
-
-## 15. Deploying to Azure (outline)
-
-Recommended architecture; check names, SKUs and prices in the Azure portal before use.
-
-| Component | Azure service |
-|---|---|
-| Images | Azure Container Registry |
-| API | Azure Container Apps (external ingress, port 8000) |
-| Celery worker | Second Container App, **no ingress**, same image, command `celery -A app.worker.celery_app worker ...` |
-| Database | Azure Database for PostgreSQL - Flexible Server |
-| Redis (cache + broker) | Azure Managed Redis (TLS) |
-| Uploads + audio | Azure Files share mounted into both apps (API and worker must see the same files) |
-| Frontend | Azure Static Web Apps (`npm run build`) or an nginx container |
-| Secrets | Key Vault / Container Apps secrets |
-
-```powershell
-az login
-az group create -n educonnect-rg -l <region>
-az acr create -n <acrname> -g educonnect-rg --sku Basic
-az acr build -r <acrname> -t educonnect-backend:1 ./backend        # one image for API and worker
-az postgres flexible-server create -g educonnect-rg -n <pgname> ...
-az containerapp env create -n educonnect-env -g educonnect-rg -l <region>
-# create the Azure Files share and register it (az containerapp env storage set ...)
-az containerapp create -n educonnect-api ... --target-port 8000 --ingress external
-az containerapp create -n educonnect-worker ... (no ingress)
-```
-
-Things that bite if forgotten:
-
-1. Allow `PG_TRGM` (server parameter `azure.extensions`) before migrations.
-2. Run `alembic upgrade head` once against the Azure database before starting the API.
-3. Redis TLS: `rediss://` URLs for `REDIS_URL` and `CELERY_BROKER_URL`; keep the long visibility timeout for the audiobook task.
-4. Same Azure Files share for `STORAGE_DIR` and `AUDIOBOOK_AUDIO_DIR` in both apps, with matching UID/GID.
-5. Set `DATABASE_URL`, `REDIS_URL`, `CELERY_BROKER_URL`, a strong `SECRET_KEY`, `CORS_ORIGINS` (frontend URL), production environment name.
-6. Worker sizing: Piper and faster-whisper need CPU and memory (start at 2 vCPU / 4 GB and measure); the Whisper model downloads on first use,
-   so mount a persistent cache or bake the model into the image.
-7. Serve the frontend over HTTPS (microphone requires a secure context) and build it with the production API URL. 
-
-
- ## 16. Voice command cheat sheet (for the demo)
-
-Turn on **A11y**, press **V** (or click the microphone), wait a moment, then say **one** command.
-Browser: Chrome. Say "help" at any time to hear the list.
-
-### Anywhere in the app
-| Say | What happens |
-|---|---|
-| "open audiobooks" | Opens the audiobook list and reads the titles |
-| "what audiobooks do I have" | Same as above |
-| "play physics 2nd year" | Opens that book and starts playing |
-| "go home" | Home page |
-| "open my classes" | Classes page |
-| "open to do" | To-do list |
-| "help" | Reads the list of commands |
-
-### Inside an audiobook
-| Say | What happens |
-|---|---|
-| "play" / "resume" | Starts or continues |
-| "pause" / "stop" | Pauses |
-| "forward" / "forward thirty seconds" | Skips 30 seconds ahead |
-| "backward" / "backward thirty seconds" | Goes 30 seconds back |
-| "faster" / "slower" | Changes speed (0.75x to 2x) |
-| "next chapter" / "previous chapter" | Jumps between chapters |
-| "go to chapter two" | Jumps to chapter 2 |
-| "go to physics chapter 2 class 1st year" | Chapter 2 of the matching book |
-| "play topic kinetic theory" | Jumps to that topic |
-| "go to page 23" / "play page number 23 of physics class 1st year" | Jumps to that page |
-
-If something is not found, the system says so aloud (for example "I could not find chapter 12").
-
-### Keyboard (no voice needed)
-Space play/pause · Left/Right arrow skip 30 s · `[` `]` slower/faster · `N` / `P` next/previous chapter · `V` voice.
-
-### Known gaps
-"where am I" is recognised but only answers "Fetching your current position" and does not read the position yet. Avoid it in the demo.
+Suggested flow (5 minutes): teacher uploads a short file -> Ready -> student: "open audiobooks" -> "play physics 2nd year" ->
+"go to chapter two" -> "summarize chapter two" -> "what is Newton's second law" -> "pause".

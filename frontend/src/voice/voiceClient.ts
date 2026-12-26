@@ -15,6 +15,17 @@ export interface VoiceTarget {
   section_seq: number | null;
   segment_seq: number | null;
   page: number | null;
+  /** Document the command refers to (study assistant). */
+  file_id?: string | null;
+  /** For "summarize": "document" | "chapter" | "current". */
+  scope?: string | null;
+}
+
+export interface VoiceSource {
+  file_id: string;
+  file_name: string;
+  chunk_index: number;
+  snippet: string;
 }
 
 export interface VoiceCommandResponse {
@@ -22,6 +33,12 @@ export interface VoiceCommandResponse {
   action: string;
   target: VoiceTarget;
   speech: string;
+  /** Full answer to a spoken question (action "answer"). */
+  reply_text?: string | null;
+  /** Summary mode for action "summarize": "brief" | "detailed" | "exam". */
+  mode?: string | null;
+  grounded?: boolean | null;
+  sources?: VoiceSource[];
 }
 
 export interface TranscribeResponse {
@@ -38,15 +55,17 @@ export interface TranscribeResponse {
  *
  * @param text        Voice transcript text (1–2000 chars).
  * @param audiobookId Optional UUID string to pin the target audiobook.
+ * @param fileId      Optional document being studied (questions are answered from it).
  */
 export async function sendCommand(
   text: string,
   audiobookId?: string,
+  fileId?: string,
 ): Promise<VoiceCommandResponse> {
-  const { data } = await api.post<VoiceCommandResponse>("/voice/command", {
-    text,
-    audiobook_id: audiobookId ?? null,
-  });
+  const body: Record<string, unknown> = { text, audiobook_id: audiobookId ?? null };
+  if (fileId) body.file_id = fileId;
+  // A spoken question is answered by the AI, which can take a while.
+  const { data } = await api.post<VoiceCommandResponse>("/voice/command", body, { timeout: 240_000 });
   return data;
 }
 

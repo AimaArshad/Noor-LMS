@@ -1,5 +1,5 @@
 import { FastForward, Pause, Play, Rewind, SkipBack, SkipForward } from "lucide-react";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 
@@ -10,9 +10,11 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { BUILDING_STATUSES } from "@/features/audiobooks/api";
 import { playerApi } from "@/features/audiobooks/playerApi";
-import { SEEK_MS, topicForSeq, wantsAudiobook } from "@/features/audiobooks/playerLogic";
+import { isStudyCommand, SEEK_MS, topicForSeq, wantsAudiobook } from "@/features/audiobooks/playerLogic";
 import { usePlayer } from "@/features/audiobooks/usePlayer";
+import { StudyPanel, type StudyChapter } from "@/features/study/components/StudyPanel";
 import { cn } from "@/lib/utils";
+import type { VoiceCommandResponse } from "@/voice/voiceClient";
 
 function fmt(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000));
@@ -60,6 +62,16 @@ function PlayerView({ audiobookId }: { audiobookId: string }) {
   const player = usePlayer({ audiobookId, manifest, refetchManifest, say });
   const { toggle, seekBy, changeChapter, changeRate, handleCommand, pauseForListening } = player;
 
+  // Chapters and their topics, for "summarize this chapter".
+  const studyChapters = useMemo<StudyChapter[]>(
+    () =>
+      player.chapters.flatMap((c) => [
+        { id: c.section.id, seq: c.section.seq, title: `${c.section.number != null ? c.section.number + ". " : ""}${c.section.title}` },
+        ...c.topics.map((t) => ({ id: t.id, seq: t.seq, title: `— ${t.title}` })),
+      ]),
+    [player.chapters],
+  );
+
   // Tell the voice system which book is open so commands resolve against it.
   useEffect(() => {
     setActiveAudiobook(audiobookId);
@@ -84,6 +96,11 @@ function PlayerView({ audiobookId }: { audiobookId: string }) {
   const pendingRef = useRef<unknown>(
     (location.state as { pendingCommand?: unknown } | null)?.pendingCommand ?? null,
   );
+  // "summarize chapter 2 of biology" said elsewhere: the study panel runs it.
+  const [pendingStudy] = useState<VoiceCommandResponse | null>(() => {
+    const cmd = (location.state as { pendingCommand?: VoiceCommandResponse } | null)?.pendingCommand;
+    return cmd && isStudyCommand(cmd) ? cmd : null;
+  });
   useEffect(() => {
     if (player.ready && pendingRef.current) {
       const cmd = pendingRef.current;
@@ -306,6 +323,21 @@ function PlayerView({ audiobookId }: { audiobookId: string }) {
         )}
       </nav>
 
+      {manifest.file_id ? (
+        <StudyPanel
+          fileId={manifest.file_id}
+          title={manifest.title}
+          chapters={studyChapters}
+          currentChapterId={chapter?.section.id ?? null}
+          pendingCommand={pendingStudy}
+          onBeforeRead={player.pause}
+        />
+      ) : null}
+
+      <p className="text-xs text-muted-foreground">
+        Say "summarize this chapter", "exam notes for chapter two" or ask a question such as "what is
+        photosynthesis".
+      </p>
       <p className="text-xs text-muted-foreground">
         Keyboard: Space play/pause · ← → skip 30 seconds · [ ] slower/faster · N / P next/previous
         chapter · V voice.

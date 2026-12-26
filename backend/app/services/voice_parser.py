@@ -115,6 +115,13 @@ _INTENT_TABLE: list[tuple[str, re.Pattern[str]]] = [
     # --- navigation ---
     ("where_am_i",   re.compile(r"\b(where am i|current position|where are we|where's this)\b", re.IGNORECASE)),
     ("help",         re.compile(r"^(help|what can (you|i) (say|do)|commands)$", re.IGNORECASE)),
+
+    # --- study assistant (before go_chapter: "summarize chapter 3") ---
+    ("summarize",    re.compile(
+        r"\b(summari[sz]e|summary|sum up|key points|exam notes|revision notes|revise)\b"
+        r"|\bwhat(?:'s|\s+is)\s+(?:this\s+|the\s+)?(?:chapter|book|document|lesson)\b.*\babout\b",
+        re.IGNORECASE,
+    )),
     ("next_chapter", re.compile(r"\b(next chapter|skip chapter|forward chapter)\b", re.IGNORECASE)),
     ("previous_chapter", re.compile(r"\b(previous chapter|last chapter|back chapter|go back a chapter)\b", re.IGNORECASE)),
 
@@ -133,6 +140,15 @@ _INTENT_TABLE: list[tuple[str, re.Pattern[str]]] = [
     # play_topic: "play topic waves and motion", "find topic introduction"
     ("play_topic",   re.compile(
         r"\b(?:play|find|search|go\s+to)\s+topic\s+(?P<topic>.+)",
+        re.IGNORECASE,
+    )),
+
+    # ask: a spoken question, recognised by how it starts (so "explain why things
+    # fall faster" is a question, not "faster"). An explicit "question ..." works too.
+    ("ask",          re.compile(
+        r"^(?:(?:question|ask|i have a question)\s*[:,]?\s+)(?P<q>.+)$"
+        r"|^(?P<q2>(?:what|what's|whats|why|how|who|whom|whose|when|where|which|explain|define|"
+        r"describe|tell me|can you explain|could you explain|meaning of)\b.+)$",
         re.IGNORECASE,
     )),
 
@@ -158,6 +174,41 @@ _INTENT_TABLE: list[tuple[str, re.Pattern[str]]] = [
 ]
 
 
+_SUM_CHAPTER_RE = re.compile(r"\bchapter\s+" + _N + _B, re.IGNORECASE)
+_SUM_CURRENT_RE = re.compile(r"\b(this|current|the)\s+(chapter|lesson|topic)\b", re.IGNORECASE)
+_SUM_BOOK_RE = re.compile(r"\b(?:of|in|for|from)\s+(?:the\s+)?(?:book\s+)?(?P<book>.+)$", re.IGNORECASE)
+_NOT_A_BOOK = re.compile(
+    r"\b(chapter|this|it|book|document|lesson|topic|whole|everything|detail|depth|exam|revision|brief|short|notes)\b",
+    re.IGNORECASE,
+)
+
+
+def _summary_params(text: str) -> dict[str, Any]:
+    """mode (brief/detailed/exam), scope (document/chapter/current), chapter, book."""
+    low = text.lower()
+    if re.search(r"\b(exam|revision|revise|key points|important questions|test)\b", low):
+        mode = "exam"
+    elif re.search(r"\b(detail|detailed|in depth|long|full)\b", low):
+        mode = "detailed"
+    else:
+        mode = "brief"
+
+    params: dict[str, Any] = {"mode": mode, "scope": "document", "chapter": None, "book": None}
+    m = _SUM_CHAPTER_RE.search(text)
+    chapter = _word_to_int(m.group("num")) if m else None
+    if chapter is not None:
+        params["scope"], params["chapter"] = "chapter", chapter
+    elif _SUM_CURRENT_RE.search(text):
+        params["scope"] = "current"
+    if m and m.group("book"):
+        params["book"] = m.group("book").strip()
+    else:
+        b = _SUM_BOOK_RE.search(text)
+        if b and not _NOT_A_BOOK.search(b.group("book")):
+            params["book"] = b.group("book").strip()
+    return params
+
+
 # ---------------------------------------------------------------------------
 # Command dataclass
 # ---------------------------------------------------------------------------
@@ -176,6 +227,8 @@ class Command:
     - go_page:       page (int|None), book (str|None)
     - play_topic:    topic (str), book (str|None), class_hint (str|None)
     - forward/backward: seconds (int) — default 30
+    - summarize:     mode, scope, chapter (int|None), book (str|None)
+    - ask:           question (str)
     - all others:    empty
     """
 
@@ -222,6 +275,12 @@ def parse_command(text: str) -> Command:
             params["topic"] = (gd.get("topic") or "").strip()
             params["book"] = (gd.get("book") or "").strip() or None
             params["class_hint"] = _extract_class(text)
+
+        elif intent == "summarize":
+            params.update(_summary_params(text))
+
+        elif intent == "ask":
+            params["question"] = (gd.get("q") or gd.get("q2") or text).strip()
 
         elif intent in ("forward", "backward"):
             raw_s = (gd.get("seconds") or "").strip()

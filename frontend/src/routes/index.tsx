@@ -13,6 +13,7 @@ import { PeoplePage } from "@/pages/classroom/PeoplePage";
 import { QuizBuilderPage } from "@/pages/classroom/QuizBuilderPage";
 import { QuizPage } from "@/pages/classroom/QuizPage";
 import { StreamPage } from "@/pages/classroom/StreamPage";
+import { StudyPage } from "@/pages/classroom/StudyPage";
 import { ClassesPage } from "@/pages/ClassesPage";
 import { HomePage } from "@/pages/Home";
 import { LoginPage } from "@/pages/Login";
@@ -58,6 +59,7 @@ export const router = createBrowserRouter(
                 { index: true, element: <StreamPage /> },
                 { path: "classwork", element: <ClassworkPage /> },
                 { path: "audiobooks", element: <AudiobooksPage /> },
+                { path: "study", element: <StudyPage /> },
                 { path: "people", element: <PeoplePage /> },
                 { path: "grades", element: <GradesPage /> },
                 { path: "assignments/:assignmentId", element: <AssignmentPage /> },

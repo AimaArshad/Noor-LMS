@@ -174,7 +174,7 @@ class PiperTTSProvider(TTSProvider):
             lang = "en_US"
             if json_path.is_file():
                 try:
-                    meta = json.loads(json_path.read_text())
+                    meta = json.loads(json_path.read_text(encoding="utf-8"))
                     lang = meta.get("language", {}).get("code", lang) if isinstance(meta, dict) else lang
                 except Exception:  # noqa: BLE001
                     pass
@@ -224,22 +224,52 @@ class EspeakTTSProvider(TTSProvider):
 # ------------------------------------------------------------------ #
 # WAV → MP3 transcoding
 # ------------------------------------------------------------------ #
+_FFMPEG_ARGS = (
+    "ffmpeg", "-hide_banner", "-loglevel", "error",
+    "-i", "pipe:0", "-f", "mp3", "-ab", "128k", "-ar", "22050", "-ac", "1", "pipe:1",
+)
+
+
+def _transcode_sync(wav_bytes: bytes) -> bytes:
+    """Blocking ffmpeg call (thread fallback when the loop cannot spawn subprocesses)."""
+    try:
+        result = subprocess.run(_FFMPEG_ARGS, input=wav_bytes, capture_output=True, timeout=120)
+    except FileNotFoundError as exc:
+        raise TTSProviderError("ffmpeg is not installed", transient=False) from exc
+    except OSError as exc:
+        raise TTSProviderError(f"ffmpeg could not be started: {exc}") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise TTSProviderError("ffmpeg transcode timed out") from exc
+    if result.returncode != 0 or not result.stdout:
+        raise TTSProviderError(f"ffmpeg transcode failed: {result.stderr.decode(errors='replace')[:200]}")
+    return result.stdout
+
+
 async def transcode_to_mp3(wav_bytes: bytes) -> bytes:
     """Convert WAV bytes to MP3 using ffmpeg (must be on PATH)."""
-    proc = await asyncio.create_subprocess_exec(
-        "ffmpeg",
-        "-i", "pipe:0",
-        "-f", "mp3",
-        "-ab", "128k",
-        "-ar", "22050",
-        "-ac", "1",
-        "pipe:1",
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    stdout, stderr = await proc.communicate(wav_bytes)
-    if proc.returncode != 0:
+    if not wav_bytes:
+        raise TTSProviderError("TTS produced no audio")
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *_FFMPEG_ARGS,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+    except NotImplementedError:
+        # Windows SelectorEventLoop (e.g. uvicorn --reload) has no async subprocesses.
+        return await asyncio.to_thread(_transcode_sync, wav_bytes)
+    except FileNotFoundError as exc:
+        # ffmpeg missing: a TTS error (-> 503), not an unhandled 500.
+        raise TTSProviderError("ffmpeg is not installed", transient=False) from exc
+    except OSError as exc:  # e.g. Windows "Access is denied" while spawning
+        raise TTSProviderError(f"ffmpeg could not be started: {exc}") from exc
+    try:
+        stdout, stderr = await asyncio.wait_for(proc.communicate(wav_bytes), timeout=120)
+    except TimeoutError as exc:
+        proc.kill()
+        raise TTSProviderError("ffmpeg transcode timed out") from exc
+    if proc.returncode != 0 or not stdout:
         raise TTSProviderError(
             f"ffmpeg transcode failed: {stderr.decode(errors='replace')[:200]}"
         )

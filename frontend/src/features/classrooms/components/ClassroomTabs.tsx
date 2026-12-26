@@ -6,6 +6,7 @@ const TABS = [
   { suffix: "", label: "Stream", end: true },
   { suffix: "/classwork", label: "Classwork", end: false },
   { suffix: "/audiobooks", label: "Audiobooks", end: false },
+  { suffix: "/study", label: "Study", end: false },
   { suffix: "/people", label: "People", end: false },
   { suffix: "/grades", label: "Grades", end: false },
 ];

@@ -14,6 +14,7 @@ from app.api.v1.routers import (
     materials,
     notifications,
     quizzes,
+    study,
     todo,
     users,
     voice,
@@ -68,3 +69,4 @@ api_router.include_router(audiobooks.classroom_router,
 )
 api_router.include_router(audiobooks.audiobook_router, prefix="/audiobooks", tags=["audiobooks"])
 api_router.include_router(voice.router, prefix="/voice", tags=["voice"])
+api_router.include_router(study.router, prefix="/study", tags=["study"])

@@ -68,6 +68,10 @@ interface VoiceContextValue {
   speak: (text: string) => void;
   /** Tell the voice system which audiobook is open (used when resolving commands). */
   setActiveAudiobook: (id: string | null) => void;
+  /** Tell the voice system which document is being studied (spoken questions use it). */
+  setActiveFile: (id: string | null) => void;
+  /** Stop any voice reply that is being spoken. */
+  stopSpeaking: () => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -97,6 +101,7 @@ export function VoiceProvider({ children, audiobookId }: VoiceProviderProps) {
   const [settings, setSettings] = useState<AccessibilitySettings | null>(null);
   const [accessibilityMode, setAccessibilityModeState] = useState(false);
   const [activeAudiobookId, setActiveAudiobookId] = useState<string | null>(null);
+  const [activeFileId, setActiveFileId] = useState<string | null>(null);
 
   useEffect(() => {
     void api
@@ -158,24 +163,38 @@ export function VoiceProvider({ children, audiobookId }: VoiceProviderProps) {
 
   // When we get a new transcript, resolve the command
   useEffect(() => {
-    if (!transcript || transcript === lastTranscriptRef.current) return;
+    // Each recording starts by clearing the transcript; forget the last one then,
+    // otherwise saying the same command twice ("next chapter", "next chapter") is ignored.
+    if (!transcript) {
+      lastTranscriptRef.current = "";
+      return;
+    }
+    if (transcript === lastTranscriptRef.current) return;
     lastTranscriptRef.current = transcript;
 
     void (async () => {
+      // A question to the AI can take a while: say so, so the student knows it is working.
+      const thinking = window.setTimeout(() => announce("One moment, I am working on it."), 2500);
       try {
         // Local voice navigation first (home, classes, audiobooks, play <book>), then the backend.
         const cmd =
           (await resolveNavigation(transcript)) ??
-          (await sendCommand(transcript, audiobookId ?? activeAudiobookId ?? undefined));
+          (await sendCommand(
+            transcript,
+            audiobookId ?? activeAudiobookId ?? undefined,
+            activeFileId ?? undefined,
+          ));
+        window.clearTimeout(thinking);
         // Always announce the speech sentence
         announce(cmd.speech);
         // Notify all registered handlers
         handlersRef.current.forEach((h) => h(cmd));
       } catch {
+        window.clearTimeout(thinking);
         announce("Sorry, I could not process that command.");
       }
     })();
-  }, [transcript, audiobookId, activeAudiobookId, announce]);
+  }, [transcript, audiobookId, activeAudiobookId, activeFileId, announce]);
 
   // --- listen() ---
   const listen = useCallback(() => {
@@ -203,8 +222,10 @@ export function VoiceProvider({ children, audiobookId }: VoiceProviderProps) {
       onCommand,
       speak: announce,
       setActiveAudiobook: setActiveAudiobookId,
+      setActiveFile: setActiveFileId,
+      stopSpeaking: stopSpeak,
     }),
-    [accessibilityMode, setAccessibilityMode, settings, listen, listening, onCommand, announce],
+    [accessibilityMode, setAccessibilityMode, settings, listen, listening, onCommand, announce, stopSpeak],
   );
 
   return (

@@ -95,6 +95,10 @@ OPENAPI_TAGS = [
         "description": "Audiobook creation, manifest, segment audio, search and playback progress.",
     },
     {"name": "voice", "description": "Voice commands and speech-to-text for the accessibility mode."},
+    {
+        "name": "study",
+        "description": "Document summaries and spoken question answering (study assistant).",
+    },
 ]
 
 _ERROR_JSON = {"model": ErrorResponse}

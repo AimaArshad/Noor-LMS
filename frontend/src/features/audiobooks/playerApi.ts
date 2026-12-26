@@ -33,6 +33,8 @@ export interface PlaybackProgress {
 
 export interface AudiobookManifest {
   id: string;
+  /** Source document (study assistant: summaries and questions). */
+  file_id?: string | null;
   title: string;
   status: AudiobookStatus;
   error: string | null;

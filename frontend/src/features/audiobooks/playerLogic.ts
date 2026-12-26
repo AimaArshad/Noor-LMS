@@ -165,11 +165,18 @@ function cmdTarget(cmd: unknown): Record<string, unknown> {
   return t && typeof t === "object" ? (t as Record<string, unknown>) : {};
 }
 
+/** Study-assistant commands ("summarize ...", spoken questions) — not playback. */
+export function isStudyCommand(cmd: unknown): boolean {
+  const w = cmdWords(cmd);
+  return w.has("summarize") || w.has("ask") || w.has("answer");
+}
+
 /**
  * The audiobook a command wants opened, or null when the command is not a
  * "play something" request (help, pause, not-found, ...).
  */
 export function wantsAudiobook(cmd: unknown): string | null {
+  if (isStudyCommand(cmd)) return null;
   const id = cmdTarget(cmd).audiobook_id;
   if (typeof id !== "string" || !id) return null;
   const w = cmdWords(cmd);
@@ -189,6 +196,7 @@ export function commandToAction(cmd: unknown, ctx: PlayerContext): PlayerAction 
   const w = cmdWords(cmd);
   const has = (...keys: string[]) => keys.some((k) => w.has(k));
 
+  if (isStudyCommand(cmd)) return null; // handled by the study panel, never moves playback
   if (w.has("not") && w.has("found")) return null;
   if (has("stop")) return { type: "stop" };
   if (has("pause")) return { type: "pause" };

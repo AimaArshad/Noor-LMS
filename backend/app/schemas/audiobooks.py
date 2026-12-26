@@ -115,6 +115,8 @@ class AudiobookManifest(BaseModel):
     """Full player manifest: outline + segments + progress."""
 
     id: uuid.UUID
+    #: Source document (used by the study assistant: summaries and Q&A).
+    file_id: uuid.UUID | None = None
     title: str
     status: AudiobookStatus
     error: str | None = None

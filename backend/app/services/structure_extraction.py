@@ -5,7 +5,8 @@ Design
 * Pure functions; heavy imports are deferred (lazy) so the module loads fast.
 * All document work is synchronous; call it inside ``asyncio.to_thread`` from
   async code.
-* The 100 000-char cap is gone; individual pages are capped at 2000 chars.
+* Individual pages are capped at PAGE_CHAR_CAP chars (a guard against garbage,
+  not a limit real pages reach: dense textbook pages are 3000-5000 chars).
 * OCR detection: a document whose pages are mostly image-only is flagged as
   ``status="needs_ocr"`` without attempting synthesis.
 
@@ -57,7 +58,7 @@ from typing import Literal
 # Data classes
 # ---------------------------------------------------------------------------
 
-PAGE_CHAR_CAP = 2000  # maximum characters stored per page
+PAGE_CHAR_CAP = 20_000  # safety cap per page (was 2000, which silently dropped text of dense pages)
 TITLE_CHAR_CAP = 80   # maximum characters in a section title
 
 
@@ -597,22 +598,60 @@ def _extract_docx(data: bytes) -> ExtractedBook:
 
     has_explicit_breaks = False
 
-    for para in doc.paragraphs:
+    from docx.table import Table  # type: ignore[import-untyped]
+    from docx.text.paragraph import Paragraph  # type: ignore[import-untyped]
+
+    def _iter_blocks():  # noqa: ANN202
+        """Paragraphs AND tables in document order (doc.paragraphs skips tables)."""
+        for child in doc.element.body.iterchildren():
+            if child.tag == qn("w:p"):
+                yield Paragraph(child, doc)
+            elif child.tag == qn("w:tbl"):
+                yield Table(child, doc)
+
+    for block in _iter_blocks():
+        if isinstance(block, Table):
+            for row in block.rows:
+                cells: list[str] = []
+                for cell in row.cells:
+                    cell_text = " ".join(cell.text.split())
+                    if cell_text and cell_text not in cells:  # merged cells repeat
+                        cells.append(cell_text)
+                if cells:
+                    line = "; ".join(cells) + "."
+                    page_buf.append(line)
+                    current_page_chars += len(line) + 1
+            if current_page_chars >= _SYNTHETIC_PAGE_SIZE:
+                _flush_page()
+                pages_approximate = not has_explicit_breaks
+            continue
+
+        para = block
         style_name = para.style.name if para.style else ""
         text_raw = para.text.strip()
 
-        # Check for explicit page break
-        is_page_break = any(
-            br.get(qn("w:type")) == "page"
-            for run in para.runs
-            for br in run._r.findall(qn("w:br"))
-        ) if para.runs else False
-
-        if is_page_break:
+        # Explicit page break. Text in the same paragraph is kept: the part
+        # before the break ends the old page, the rest starts the new one.
+        runs = para.runs
+        break_at = next(
+            (
+                i
+                for i, run in enumerate(runs)
+                if any(br.get(qn("w:type")) == "page" for br in run._r.findall(qn("w:br")))
+            ),
+            None,
+        )
+        if break_at is not None:
             has_explicit_breaks = True
+            before = "".join(r.text for r in runs[:break_at]).strip()
+            if before:
+                page_buf.append(before)
+                current_page_chars += len(before) + 1
             if page_buf:
                 _flush_page()
-            continue
+            text_raw = "".join(r.text for r in runs[break_at:]).strip()
+            if not text_raw:
+                continue
 
         # Detect headings
         if style_name.startswith("Heading") and text_raw:
@@ -686,7 +725,7 @@ _CHAPTER_LINE_RE = re.compile(
 def _extract_txt(data: bytes) -> ExtractedBook:
     """Extract structure from plain text or Markdown."""
     try:
-        text = data.decode("utf-8")
+        text = data.decode("utf-8-sig")  # -sig: drop a BOM so it is not read aloud
     except UnicodeDecodeError:
         text = data.decode("latin-1", errors="replace")
 
@@ -764,6 +803,70 @@ def _extract_txt(data: bytes) -> ExtractedBook:
 
 
 # ---------------------------------------------------------------------------
+# PPTX extraction (stdlib only: a .pptx is a zip of slide XML files)
+# ---------------------------------------------------------------------------
+
+_PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+_A_NS = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+_P_NS = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
+
+
+def _extract_pptx(data: bytes) -> ExtractedBook:
+    """One page per slide; each slide's title becomes a level-1 section."""
+    import io
+    import zipfile
+    from xml.etree import ElementTree as ET
+
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile as exc:
+        raise ExtractionError("Invalid PowerPoint file") from exc
+
+    def _slide_no(name: str) -> int:
+        m = re.search(r"slide(\d+)\.xml$", name)
+        return int(m.group(1)) if m else 0
+
+    slide_names = sorted(
+        (n for n in zf.namelist() if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)),
+        key=_slide_no,
+    )
+    pages_out: list[Page] = []
+    sections_out: list[Section] = []
+    for idx, name in enumerate(slide_names):
+        try:
+            root = ET.fromstring(zf.read(name))
+        except ET.ParseError:
+            continue
+        title = ""
+        lines: list[str] = []
+        for sp in root.iter(f"{_P_NS}sp"):
+            ph = sp.find(f".//{_P_NS}ph")
+            is_title = ph is not None and ph.get("type") in ("title", "ctrTitle")
+            for para in sp.iter(f"{_A_NS}p"):
+                line = "".join(t.text or "" for t in para.iter(f"{_A_NS}t")).strip()
+                if not line:
+                    continue
+                if is_title and not title:
+                    title = line
+                else:
+                    lines.append(line)
+        page_index = len(pages_out)
+        body: list[str] = []
+        if title:
+            sections_out.append(Section(
+                level=1, number=None, title=_limit_title(title),
+                start_page=page_index, text_offset=0,
+            ))
+            body.append(f"Slide {idx + 1}. {title}.")
+        body.extend(lines)
+        pages_out.append(Page(index=page_index, label=str(idx + 1), text="\n".join(body)[:PAGE_CHAR_CAP]))
+
+    if not pages_out:
+        pages_out.append(Page(index=0, label="1", text=""))
+    return ExtractedBook(pages=pages_out, sections=sections_out, status="ok")
+
+
+# ---------------------------------------------------------------------------
 # Public entry point
 # ---------------------------------------------------------------------------
 
@@ -785,6 +888,8 @@ def extract_structure(data: bytes, mime: str) -> ExtractedBook:
 
     if mime == "application/pdf" or mime.endswith("/pdf"):
         book = _extract_pdf(data)
+    elif mime == _PPTX_MIME or mime.endswith("presentationml.presentation"):
+        book = _extract_pptx(data)
     elif (
         mime in (
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -794,9 +899,11 @@ def extract_structure(data: bytes, mime: str) -> ExtractedBook:
         or mime.endswith("doc")
     ):
         book = _extract_docx(data)
-    else:
-        # Plain text, Markdown, or anything else
+    elif mime.startswith("text/") or mime in ("application/markdown", "application/x-markdown"):
         book = _extract_txt(data)
+    else:
+        # Images, audio, zip ...: decoding them as text used to produce garbage.
+        raise ExtractionError(f"Text cannot be extracted from {mime or 'this file type'}")
 
     # Raise early when the whole document has no usable text (image-only or corrupt)
     total_chars = sum(len(p.text) for p in book.pages)

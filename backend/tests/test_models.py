@@ -28,6 +28,10 @@ EXPECTED_TABLES = {
     "audiobook_sections",
     "audiobook_segments",
     "playback_progress",
+    # Study assistant (extraction cache, RAG chunks, summaries)
+    "file_extractions",
+    "document_chunks",
+    "document_summaries",
 }
 
 

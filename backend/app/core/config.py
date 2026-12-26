@@ -91,6 +91,38 @@ class Settings(BaseSettings):
     #: Directory where faster-whisper caches downloaded model files.
     WHISPER_CACHE_DIR: Path = Path("./whisper_cache")
 
+    # ---- LLM (summaries + study Q&A) ----
+    #: Providers are tried in this order; ones without an API key are skipped.
+    #: Values: groq, gemini, deepseek, ollama.
+    LLM_SUMMARY_PROVIDERS: str = "gemini,groq,deepseek,ollama"
+    LLM_CHAT_PROVIDERS: str = "groq,gemini,deepseek,ollama"
+    LLM_TIMEOUT_SECONDS: float = Field(default=240.0, gt=0)
+    #: Estimated tokens one user may spend per day (Redis counter; 0 = unlimited).
+    LLM_DAILY_TOKEN_BUDGET: int = Field(default=300_000, ge=0)
+    #: Per-IP limit for the /study endpoints that call an LLM.
+    STUDY_RATE_LIMIT: str = "20/minute"
+
+    #: Groq (free tier, very fast) — https://console.groq.com/keys
+    GROQ_API_KEY: str = ""
+    GROQ_MODEL: str = "llama-3.3-70b-versatile"
+    GROQ_BASE_URL: str = "https://api.groq.com/openai/v1"
+    #: Google Gemini (free tier, 1M-token context) — https://aistudio.google.com/apikey
+    GEMINI_API_KEY: str = ""
+    GEMINI_MODEL: str = "gemini-2.5-flash"
+    GEMINI_BASE_URL: str = "https://generativelanguage.googleapis.com/v1beta"
+    #: DeepSeek (OpenAI-compatible). Point DEEPSEEK_BASE_URL at OpenRouter
+    #: (https://openrouter.ai/api/v1, model "deepseek/deepseek-chat-v3-0324:free") for free use.
+    DEEPSEEK_API_KEY: str = ""
+    DEEPSEEK_MODEL: str = "deepseek-chat"
+    DEEPSEEK_BASE_URL: str = "https://api.deepseek.com/v1"
+    #: Local Ollama (no key; used only when OLLAMA_ENABLED is true).
+    OLLAMA_ENABLED: bool = False
+    OLLAMA_BASE_URL: str = "http://localhost:11434"
+    OLLAMA_MODEL: str = "qwen3-vl:4b"
+    OLLAMA_NUM_CTX: int = Field(default=8192, gt=0)
+    #: Optional 768-dim embedding model (e.g. "nomic-embed-text"); empty = keyword search only.
+    OLLAMA_EMBED_MODEL: str = ""
+
     # ---- Per-IP limits for /auth/* (slowapi syntax, e.g. "10/minute") ----
     AUTH_RATE_LIMIT_REGISTER: str = "5/minute"
     AUTH_RATE_LIMIT_LOGIN: str = "10/minute"
@@ -109,6 +141,7 @@ class Settings(BaseSettings):
         "AUTH_RATE_LIMIT_LOGOUT",
         "AUTH_RATE_LIMIT_ME",
         "TTS_RATE_LIMIT",
+        "STUDY_RATE_LIMIT",
     )
     @classmethod
     def _validate_rate_limit(cls, value: str) -> str:

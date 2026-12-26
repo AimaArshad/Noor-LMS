@@ -22,6 +22,9 @@ from app.models.assignment import Assignment, Submission
 from app.models.quiz import Quiz, QuizAnswer, QuizAttempt, QuizOption, QuizQuestion
 from app.models.material import Material
 from app.models.file import File
+from app.models.file_extraction import FileExtraction
+from app.models.document_chunk import DocumentChunk
+from app.models.document_summary import DocumentSummary
 from app.models.comment import Comment
 from app.models.notification import Notification
 from app.models.todo import TodoItem
@@ -49,6 +52,9 @@ __all__ = [
     "ClassroomMember",
     "Comment",
     "File",
+    "FileExtraction",
+    "DocumentChunk",
+    "DocumentSummary",
     "Material",
     "Notification",
     "PlaybackProgress",

@@ -7,7 +7,7 @@ from sqlalchemy import text
 # can never touch your dev database.
 TEST_DATABASE_URL = os.getenv(
     "TEST_DATABASE_URL",
-    "postgresql+asyncpg://educonnect:educonnect@localhost:5432/educonnect_test",
+    "postgresql+asyncpg://educonnect:educonnect@localhost:5432/educonnect_test?ssl=disable",
 )
 os.environ["ENVIRONMENT"] = "test"
 os.environ["DATABASE_URL"] = TEST_DATABASE_URL
@@ -59,6 +59,21 @@ async def engine():  # noqa: ANN201
 
     async with eng.begin() as conn:
         await conn.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
+    # pgvector is optional (plain postgres images lack it): without it the embedding
+    # column is left out and retrieval uses keyword search only.
+    try:
+        async with eng.begin() as conn:
+            await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+            # Registered is not the same as usable (library file may be missing).
+            await conn.execute(text("SELECT '[1,2,3]'::vector"))
+    except Exception:  # noqa: BLE001
+        from app.models.document_chunk import DocumentChunk
+
+        cols = DocumentChunk.__table__.c
+        if "embedding" in cols:
+            DocumentChunk.__table__._columns.remove(cols["embedding"])  # noqa: SLF001
+
+    async with eng.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
         await conn.run_sync(Base.metadata.create_all)
     yield eng

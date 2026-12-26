@@ -21,9 +21,10 @@ import { useCreateAudiobook } from "@/features/audiobooks/hooks";
 const ACCEPTED_TYPES = [
   "application/pdf",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
   "text/plain",
 ];
-const ACCEPTED_EXTENSIONS = ".pdf,.docx,.txt";
+const ACCEPTED_EXTENSIONS = ".pdf,.docx,.pptx,.txt";
 const MAX_SIZE_BYTES = 25 * 1024 * 1024; // 25 MB
 const MAX_SIZE_LABEL = "25 MB";
 
@@ -65,8 +66,8 @@ export function CreateAudiobookDialog({ classroomId }: Props) {
     }
 
     // Client-side type check
-    if (!ACCEPTED_TYPES.includes(f.type) && !f.name.match(/\.(pdf|docx|txt)$/i)) {
-      setError("Only PDF, DOCX, and TXT files are supported.");
+    if (!ACCEPTED_TYPES.includes(f.type) && !f.name.match(/\.(pdf|docx|pptx|txt)$/i)) {
+      setError("Only PDF, DOCX, PPTX, and TXT files are supported.");
       setFile(null);
       return;
     }
@@ -137,7 +138,7 @@ export function CreateAudiobookDialog({ classroomId }: Props) {
           <DialogHeader>
             <DialogTitle>Create audiobook</DialogTitle>
             <DialogDescription>
-              Upload a PDF, DOCX, or TXT file (max {MAX_SIZE_LABEL}). The system will extract its
+              Upload a PDF, DOCX, PPTX, or TXT file (max {MAX_SIZE_LABEL}). The system will extract its
               structure and generate audio.
             </DialogDescription>
           </DialogHeader>
@@ -168,7 +169,7 @@ export function CreateAudiobookDialog({ classroomId }: Props) {
                 accept={ACCEPTED_EXTENSIONS}
                 onChange={handleFileChange}
                 className="sr-only"
-                aria-label="Choose a PDF, DOCX or TXT file"
+                aria-label="Choose a PDF, DOCX, PPTX or TXT file"
                 disabled={busy}
               />
             </div>

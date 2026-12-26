@@ -86,7 +86,29 @@ def _split_sentences(text: str) -> list[str]:
                 merged[-1] = merged[-1] + " " + c
                 continue
         merged.append(c)
-    return [s.strip() for s in merged if s.strip()]
+    out: list[str] = []
+    for s in merged:
+        s = s.strip()
+        if s:
+            out.extend(_hard_wrap(s, TARGET_MAX))
+    return out
+
+
+def _hard_wrap(text: str, limit: int) -> list[str]:
+    """Split an over-long "sentence" (no punctuation, e.g. tables or lists) at
+    word boundaries so no TTS segment exceeds ``limit`` characters."""
+    if len(text) <= limit:
+        return [text]
+    parts: list[str] = []
+    while len(text) > limit:
+        cut = text.rfind(" ", 0, limit)
+        if cut <= limit // 2:
+            cut = limit
+        parts.append(text[:cut].strip())
+        text = text[cut:].strip()
+    if text:
+        parts.append(text)
+    return parts
 
 
 # ---------------------------------------------------------------------------

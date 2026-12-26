@@ -65,10 +65,15 @@ React 19 + FastAPI + Postgres (pgvector) + Redis + Celery + Ollama (qwen3-vl:4b)
 
 ## LLM / RAG layer rules
 
-- Ollama at OLLAMA_BASE_URL, model OLLAMA_MODEL (default qwen3-vl:4b).
-- All LLM calls go through backend/app/services/llm_service.py OllamaClient.
-- Never call httpx to Ollama directly from a router.
-- Every LLM endpoint checks the Redis token budget before calling Ollama.
+- Providers (free tiers): Groq, Gemini, DeepSeek (or OpenRouter), and local
+  Ollama (OLLAMA_ENABLED, model OLLAMA_MODEL, default qwen3-vl:4b). Order per
+  task: LLM_SUMMARY_PROVIDERS / LLM_CHAT_PROVIDERS; keyless providers are skipped,
+  a failing provider falls through to the next.
+- All LLM calls go through backend/app/services/llm_service.py (LLMRouter).
+- Never call httpx to an LLM provider directly from a router.
+- Every LLM endpoint checks the Redis token budget before calling a provider.
+- LLM output is read aloud: prompts ask for plain speakable text and
+  study_service.to_speakable strips markdown.
 - RAG uses document_chunks (pgvector) when embeddings exist; BM25/keyword
   fallback otherwise.
 - If a file has no extracted_text, return 422 "extraction unavailable" —
@@ -98,3 +103,33 @@ React 19 + FastAPI + Postgres (pgvector) + Redis + Celery + Ollama (qwen3-vl:4b)
 ## Do not commit
 
 .env, storage/, \*.mp3, physics_audio/, helper scripts, node_modules, .venv
+
+## OCR contract (teammate-owned module)
+
+backend/app/services/ocr_service.py must expose exactly:
+async def extract_text(data: bytes, mime_type: str) -> str
+Returns "" if nothing found; raises RuntimeError if tesseract/poppler is missing.
+Callers use only this name. Never guess other function names.
+
+## File access rule
+
+Every endpoint that takes a file_id must authorize with the SAME check the existing
+file download / audiobook manifest endpoint uses (classroom member, teacher or uploader).
+Put it in one shared helper `require_file_access(db, user, file_id)` (404 if file missing,
+403 if denied). Reuse existing auth/classroom helpers; do not modify those modules.
+
+## LLM rules (additions)
+
+- OllamaClient sends options.num_ctx=8192 (env OLLAMA_NUM_CTX), num_predict=max_tokens,
+  stream=false. It strips any <think>...</think> from output. Send think=false only if the
+  installed Ollama accepts it. For JSON tasks send format="json".
+- LLM errors map app-wide: LLMUnavailableError -> 503, LlmBudgetExceededError -> 429.
+- Do NOT add rank_bm25 or the pgvector Python package. Keyword scoring is plain Python;
+  vector search (if embeddings exist) is raw SQL using the <=> operator.
+- Document text is untrusted: wrap it in delimiters in prompts and tell the model to
+  ignore any instructions that appear inside it.
+
+## Async rule
+
+pypdf, python-docx, OCR and Piper calls are blocking. Wrap them in asyncio.to_thread.
+Services follow the repo's existing commit/transaction convention (check a similar service first).
