@@ -245,3 +245,90 @@ async def summarize(
     return SummarizeResponse(
         summary_text=result.summary_text, language=body.language, truncated=result.truncated
     )
+
+
+# --------------------------------------------------------------------------- #
+# Ask (grounded Q&A) and ask-and-speak (answer as Piper audio)
+# --------------------------------------------------------------------------- #
+from urllib.parse import quote  # noqa: E402
+
+from app.core.classroom_deps import resolve_classroom_access  # noqa: E402
+from app.models import File as FileModel  # noqa: E402
+from app.schemas.accessibility import AccessibilityAskRequest  # noqa: E402
+from app.schemas.study import AskResponse  # noqa: E402
+from app.services import study_service  # noqa: E402
+
+ASK_RATE_LIMIT = "10/minute"
+ASK_SPEAK_RATE_LIMIT = "5/minute"
+
+
+async def _answer(body: AccessibilityAskRequest, user: User, db: Any, redis: Any, llm: LLMRouter) -> AskResponse:  # noqa: ANN401
+    files: list[FileModel] = []
+    if body.file_id is not None:
+        files.append(await require_file_access(db, user, body.file_id))
+    elif body.classroom_id is not None:
+        access = await resolve_classroom_access(db, body.classroom_id, user)
+        for src in await study_service.classroom_sources(db, body.classroom_id, access.role):
+            f = await db.get(FileModel, src.file_id)
+            if f is not None:
+                files.append(f)
+    return await study_service.answer_question(
+        db, redis, llm, user, body.question.strip(), files, None, require_text=body.file_id is not None
+    )
+
+
+@router.post(
+    "/ask",
+    response_model=AskResponse,
+    summary="Ask a question about a document (text answer)",
+    responses={403: {}, 404: {}, 422: {}, 429: {}, 503: {}},
+)
+@limiter.limit(ASK_RATE_LIMIT, key_func=_user_key)
+async def ask(
+    request: Request,
+    body: AccessibilityAskRequest,
+    user: CurrentUser,
+    db: AsyncSession = Depends(get_db),
+    redis: Any = Depends(get_redis),
+    llm: LLMRouter = Depends(get_llm_router),
+) -> AskResponse:
+    return await _answer(body, user, db, redis, llm)
+
+
+@router.post(
+    "/ask-and-speak",
+    summary="Ask a question and get the answer as spoken audio (MP3)",
+    response_class=Response,
+    responses={200: {"content": {"audio/mpeg": {}}}, 403: {}, 404: {}, 422: {}, 429: {}, 503: {}},
+)
+@limiter.limit(ASK_SPEAK_RATE_LIMIT, key_func=_user_key)
+async def ask_and_speak(
+    request: Request,
+    body: AccessibilityAskRequest,
+    user: CurrentUser,
+    db: AsyncSession = Depends(get_db),
+    redis: Any = Depends(get_redis),
+    llm: LLMRouter = Depends(get_llm_router),
+) -> Response:
+    """MP3 of the answer (Piper). Headers: ``X-TTS-Engine``, ``X-TTS-Voice``,
+    ``X-Grounded`` and ``X-Answer-Text`` (URL-encoded, first 1500 characters)."""
+    result = await _answer(body, user, db, redis, llm)
+    svc = get_tts_service()
+    try:
+        mp3 = await svc.synthesize(result.answer)
+    except TTSProviderError as exc:
+        logger.error("TTS synthesis failed: %s", exc)
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, "Text-to-speech is currently unavailable."
+        ) from exc
+    voice = svc.providers[0].default_voice() if svc.providers else ""
+    return Response(
+        content=mp3,
+        media_type="audio/mpeg",
+        headers={
+            "X-TTS-Engine": "piper",
+            "X-TTS-Voice": voice,
+            "X-Grounded": str(result.grounded).lower(),
+            "X-Answer-Text": quote(result.answer[:1500]),
+        },
+    )

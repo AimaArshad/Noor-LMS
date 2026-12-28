@@ -320,3 +320,28 @@ class QuizResults(BaseModel):
     limit: int = Field(ge=1)
     offset: int = Field(ge=0)
     attempts: list[AttemptResult] = Field(default_factory=list)
+
+# ---------------------------------------------------------------------------
+# LLM quiz generation
+# ---------------------------------------------------------------------------
+class QuizGenerateRequest(BaseModel):
+    file_id: uuid.UUID
+    chapter: int | None = Field(default=None, ge=1, le=10_000)
+    num_questions: int = Field(default=5, ge=1, le=10)
+    difficulty: Literal["easy", "medium", "hard"] | None = None
+    language: Literal["en", "ur"] = "en"
+    #: Classroom to put the quiz in; optional when the file's audiobook identifies it.
+    classroom_id: uuid.UUID | None = None
+
+
+class GeneratedQuestionRead(BaseModel):
+    question: str
+    options: list[str]
+    correct_index: int
+    explanation: str
+
+
+class QuizGenerateResponse(BaseModel):
+    quiz_id: uuid.UUID
+    is_practice: bool
+    questions: list[GeneratedQuestionRead]

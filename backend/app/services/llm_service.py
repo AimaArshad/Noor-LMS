@@ -32,6 +32,7 @@ from typing import Any, Literal
 import httpx
 
 from app.core.config import settings
+from app.services import llm_usage_service as usage
 
 logger = logging.getLogger("educonnect.llm")
 
@@ -346,12 +347,45 @@ class LLMRouter:
         max_tokens: int = 1024,
         temperature: float = 0.3,
         json_mode: bool = False,
+        redis: Any = None,  # noqa: ANN401
+        user_id: uuid.UUID | None = None,
     ) -> LLMResult:
+        """Run the task on the first provider that works.
+
+        With ``redis`` the call is charged to the monthly token budget: the estimate is
+        reserved first (:class:`LlmBudgetExceededError` when it does not fit), then
+        corrected to the real token count, or given back if every provider fails.
+        """
         providers = self.providers_for(task)
         if not providers:
             raise LLMUnavailableError(
                 "No AI provider is configured. Set GROQ_API_KEY or GEMINI_API_KEY on the server."
             )
+        estimate = max(1, (len(system) + len(user)) // 4) + max_tokens
+        if redis is not None and not await usage.reserve_tokens(redis, estimate, user_id):
+            raise LlmBudgetExceededError("Monthly LLM token budget exhausted; try again later.")
+        try:
+            result = await self._complete(
+                providers, task, system, user, max_tokens, temperature, json_mode
+            )
+        except BaseException:
+            if redis is not None:
+                await usage.release_tokens(redis, estimate, user_id)
+            raise
+        if redis is not None and result.tokens > 0:
+            await usage.release_tokens(redis, estimate - result.tokens, user_id)
+        return result
+
+    async def _complete(
+        self,
+        providers: list[BaseLLMClient],
+        task: Task,
+        system: str,
+        user: str,
+        max_tokens: int,
+        temperature: float,
+        json_mode: bool,
+    ) -> LLMResult:
         size = len(system) + len(user)
         errors: list[str] = []
         for client in providers:

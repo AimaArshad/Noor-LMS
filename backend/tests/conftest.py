@@ -51,6 +51,17 @@ class FakeRedis:
     async def get(self, key: str):  # noqa: ANN201
         return self.store.get(key)
 
+    async def incrby(self, key: str, amount: int = 1) -> int:
+        value = int(self.store.get(key, 0)) + amount
+        self.store[key] = str(value)
+        return value
+
+    async def decrby(self, key: str, amount: int = 1) -> int:
+        return await self.incrby(key, -amount)
+
+    async def expire(self, key: str, seconds: int) -> bool:
+        return True
+
     async def aclose(self) -> None:
         return None
 

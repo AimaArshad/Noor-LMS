@@ -32,7 +32,7 @@ export function AudiobookVoiceRouter({ onCommand }: Props) {
           const path = router.state.location.pathname;
           // "summarize chapter 2 of biology" from anywhere: open that book; its study panel
           // runs the summary. (On a player or study page the panel handles it in place.)
-          if (cmd.action === "summarize" && cmd.target?.audiobook_id) {
+          if (cmd.action === "summarize_file" && cmd.target?.audiobook_id) {
             if (path === `/audiobooks/${cmd.target.audiobook_id}` || path.endsWith("/study")) return;
             void router.navigate(`/audiobooks/${cmd.target.audiobook_id}`, { state: { pendingCommand: cmd } });
             return;

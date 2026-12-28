@@ -120,8 +120,18 @@ async def llm_unavailable_handler(_: Request, exc: Exception) -> JSONResponse:
     return error_response(503, str(exc) or "The AI service is unavailable.", code="llm_unavailable")
 
 
-async def llm_budget_handler(_: Request, exc: Exception) -> JSONResponse:
-    return error_response(429, str(exc) or "Daily AI usage limit reached.", code="llm_budget_exceeded")
+async def llm_budget_handler(_: Request, _exc: Exception) -> JSONResponse:
+    """429 for every LLM endpoint (accessibility, study, quizzes, voice)."""
+    return JSONResponse(
+        {
+            "error": {
+                "code": "llm_budget_exhausted",
+                "message": "Monthly LLM token budget exhausted; try again later.",
+                "suggested_action": "retry_after_reset",
+            }
+        },
+        status_code=429,
+    )
 
 
 async def extraction_unavailable_handler(_: Request, _exc: Exception) -> JSONResponse:

@@ -17,13 +17,16 @@ router            (/quizzes)
 """
 
 import uuid
-from typing import Annotated
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Query, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.classroom_deps import ClassroomMemberAccess, ClassroomTeacherAccess
+from app.core.classroom_deps import ClassroomMemberAccess, ClassroomTeacherAccess, resolve_classroom_access
+from app.core.deps import CurrentUser
+from app.core.file_access import require_file_access
+from app.core.redis import get_redis
 from app.core.quiz_deps import QuizMemberAccess, QuizTeacherAccess
 from app.core.rate_limit import limiter
 from app.db.session import get_db
@@ -34,14 +37,21 @@ from app.schemas.quizzes import (
     AttemptSubmit,
     GradeAnswer,
     MyAttemptRead,
+    GeneratedQuestionRead,
     QuizCreate,
+    QuizGenerateRequest,
+    QuizGenerateResponse,
     QuizRead,
     QuizResults,
     QuizStudentRead,
     QuizSummary,
     QuizUpdate,
 )
+from app.services import quiz_generate_service
+from app.services.llm_service import LLMRouter, get_llm_router
 from app.services.quiz_service import QuizService
+from app.services.text_extraction_service import get_chapter_text, get_or_extract_text
+from app.services.tts_service import TTSProviderError, get_tts_service
 
 classroom_router = APIRouter()
 router = APIRouter()
@@ -104,6 +114,7 @@ async def list_quizzes(
         published=published,
         limit=limit,
         offset=offset,
+        viewer_id=access.user.id,
     )
 
 
@@ -253,3 +264,112 @@ async def grade_answer_manually(
     """For short-answer questions without accepted answers (or to override any answer).
     The attempt's total score is recomputed."""
     return await service.regrade_answer(access, attempt_id, question_id, body)
+
+# ====================================================================== #
+# LLM quiz generation (POST /quizzes/generate, /quizzes/generate-and-speak)
+# ====================================================================== #
+GENERATE_RATE_LIMIT = "3/minute"
+
+
+def _user_key(request: Request) -> str:
+    """Rate-limit per signed-in user (token hash); fall back to the client IP."""
+    import hashlib
+
+    from slowapi.util import get_remote_address
+
+    auth = request.headers.get("authorization", "")
+    return "user:" + hashlib.sha256(auth.encode()).hexdigest()[:24] if auth else get_remote_address(request)
+
+
+async def _generate(
+    body: QuizGenerateRequest, user: CurrentUser, db: AsyncSession, redis: Any, llm: LLMRouter  # noqa: ANN401
+) -> tuple[Any, list[Any]]:
+    user_id = user.id
+    file = await require_file_access(db, user, body.file_id)
+    classroom_id = await quiz_generate_service.resolve_classroom_id(db, user, file, body.classroom_id)
+    await resolve_classroom_access(db, classroom_id, user)  # 404 early for non-members
+    if body.chapter is not None:
+        text = await get_chapter_text(db, body.file_id, body.chapter)
+        title = f"{file.original_name} - chapter {body.chapter}"
+    else:
+        text = await get_or_extract_text(db, body.file_id)
+        title = file.original_name
+    questions = await quiz_generate_service.generate_questions(
+        llm, redis, user_id, title, text, body.num_questions, body.difficulty, body.language
+    )
+    quiz = await quiz_generate_service.create_quiz_from_questions(
+        db, user, file, classroom_id, f"Quiz: {title}", questions
+    )
+    return quiz, questions
+
+
+@router.post(
+    "/generate",
+    response_model=QuizGenerateResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Generate a quiz from a document with AI",
+    responses={
+        **_NOT_FOUND,
+        403: {"model": Message},
+        422: {"model": Message, "description": "extraction unavailable / invalid quiz JSON"},
+        429: {"model": Message},
+        503: {"model": Message},
+    },
+)
+@limiter.limit(GENERATE_RATE_LIMIT, key_func=_user_key)
+async def generate_quiz(
+    request: Request,
+    body: QuizGenerateRequest,
+    user: CurrentUser,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    redis: Annotated[Any, Depends(get_redis)],
+    llm: Annotated[LLMRouter, Depends(get_llm_router)],
+) -> QuizGenerateResponse:
+    """Teachers get a draft quiz in the classroom; students a private practice quiz."""
+    quiz, questions = await _generate(body, user, db, redis, llm)
+    return QuizGenerateResponse(
+        quiz_id=quiz.id,
+        is_practice=quiz.is_practice,
+        questions=[GeneratedQuestionRead(**vars_of(q)) for q in questions],
+    )
+
+
+def vars_of(q: Any) -> dict[str, Any]:  # noqa: ANN401
+    return {
+        "question": q.question,
+        "options": q.options,
+        "correct_index": q.correct_index,
+        "explanation": q.explanation,
+    }
+
+
+@router.post(
+    "/generate-and-speak",
+    summary="Generate a quiz and hear its first question (MP3)",
+    response_class=Response,
+    responses={200: {"content": {"audio/mpeg": {}}}, 403: {}, 404: {}, 422: {}, 429: {}, 503: {}},
+)
+@limiter.limit(GENERATE_RATE_LIMIT, key_func=_user_key)
+async def generate_quiz_and_speak(
+    request: Request,
+    body: QuizGenerateRequest,
+    user: CurrentUser,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    redis: Annotated[Any, Depends(get_redis)],
+    llm: Annotated[LLMRouter, Depends(get_llm_router)],
+) -> Response:
+    """Headers: ``X-Quiz-Id``, ``X-TTS-Engine: piper``, ``X-TTS-Voice``."""
+    quiz, questions = await _generate(body, user, db, redis, llm)
+    svc = get_tts_service()
+    try:
+        mp3 = await svc.synthesize(quiz_generate_service.spoken_first_question(questions[0]))
+    except TTSProviderError as exc:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, "Text-to-speech is currently unavailable."
+        ) from exc
+    voice = svc.providers[0].default_voice() if svc.providers else ""
+    return Response(
+        content=mp3,
+        media_type="audio/mpeg",
+        headers={"X-Quiz-Id": str(quiz.id), "X-TTS-Engine": "piper", "X-TTS-Voice": voice},
+    )

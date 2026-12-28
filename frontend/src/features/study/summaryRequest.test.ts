@@ -11,7 +11,7 @@ const chapters = [
 function cmd(target: Partial<VoiceCommandResponse["target"]>, mode?: string): VoiceCommandResponse {
   return {
     intent: "summarize",
-    action: "summarize",
+    action: "summarize_file",
     speech: "",
     mode,
     target: { audiobook_id: null, section_seq: null, segment_seq: null, page: null, ...target },

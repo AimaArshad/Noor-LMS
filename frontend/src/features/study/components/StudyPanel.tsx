@@ -287,20 +287,19 @@ export function AskCard({ fileIds = [], classroomId = null, scopeLabel, onBefore
     },
   });
 
-  // Spoken questions are answered by the voice command endpoint (and already read aloud).
+  // A spoken question: the voice endpoint only parses it; this panel asks the study API
+  // (and reads the answer aloud in accessibility mode).
+  const askRef = useRef(ask.mutate);
+  useEffect(() => {
+    askRef.current = ask.mutate;
+  });
   useEffect(
     () =>
       onCommand((cmd) => {
-        if (cmd.action === "answer" && cmd.reply_text) {
-          add({
-            question: "Your spoken question",
-            answer: cmd.reply_text,
-            grounded: Boolean(cmd.grounded),
-            sources: cmd.sources ?? [],
-          });
-        }
+        const q = cmd.action === "ask_question" ? cmd.params?.question : null;
+        if (typeof q === "string" && q.trim()) askRef.current(q.trim());
       }),
-    [onCommand, add],
+    [onCommand],
   );
 
   const submit = (e: React.FormEvent) => {
@@ -435,7 +434,7 @@ export function StudyPanel({
 
   const handled = useRef<VoiceCommandResponse | null>(null);
   useEffect(() => {
-    if (pendingCommand && pendingCommand !== handled.current && pendingCommand.action === "summarize") {
+    if (pendingCommand && pendingCommand !== handled.current && pendingCommand.action === "summarize_file") {
       handled.current = pendingCommand;
       setRequest(requestFromCommand(pendingCommand, chapters, currentChapterId));
     }
@@ -450,9 +449,9 @@ export function StudyPanel({
   useEffect(
     () =>
       onCommand((cmd) => {
-        if (cmd.action === "summarize" && (!cmd.target?.file_id || cmd.target.file_id === fileId)) {
+        if (cmd.action === "summarize_file" && (!cmd.target?.file_id || cmd.target.file_id === fileId)) {
           setRequest(requestFromCommand(cmd, ctxRef.current.chapters, ctxRef.current.currentChapterId));
-        } else if (["pause", "stop"].includes(cmd.action) && readingRef.current !== "idle") {
+        } else if (["pause", "stop", "stop_speech"].includes(cmd.action) && readingRef.current !== "idle") {
           pauseReading();
         }
       }),

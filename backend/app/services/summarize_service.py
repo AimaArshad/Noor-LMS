@@ -128,7 +128,9 @@ async def summarize(
     prompt = f"<material>\n{clipped}\n</material>\n\nSummarize the material above."
     max_tokens = STYLE_RULES[style][2]
     await ensure_budget(redis, user_id, estimate_tokens(system, prompt) + max_tokens)
-    llm = await router.complete("summary", system, prompt, max_tokens=max_tokens, temperature=0.3)
+    llm = await router.complete(
+        "summary", system, prompt, max_tokens=max_tokens, temperature=0.3, redis=redis, user_id=user_id
+    )
     await record_usage(redis, user_id, llm.tokens)
 
     result = SummaryResult(to_speakable(llm.text), truncated)

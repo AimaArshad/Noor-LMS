@@ -116,6 +116,16 @@ _INTENT_TABLE: list[tuple[str, re.Pattern[str]]] = [
     ("where_am_i",   re.compile(r"\b(where am i|current position|where are we|where's this)\b", re.IGNORECASE)),
     ("help",         re.compile(r"^(help|what can (you|i) (say|do)|commands)$", re.IGNORECASE)),
 
+    # --- study assistant: new intents (all before go_chapter / play / stop) ---
+    ("stop_speech",  re.compile(
+        r"\b(stop\s+(?:reading|speaking|talking)|cancel|be\s+quiet)\b", re.IGNORECASE)),
+    ("read_summary", re.compile(
+        r"\b(?:read|play|repeat)\s+(?:me\s+)?(?:the\s+|my\s+)?(?:\w+\s+)?summary\b", re.IGNORECASE)),
+    ("generate_quiz", re.compile(r"\b(?:quiz|test\s+me)\b", re.IGNORECASE)),
+    ("ask_prefix",   re.compile(
+        r"^(?:ask(?:\s+(?:me\s+)?(?:a|the|my))?\s+question|i\s+have\s+(?:a\s+)?question|question)"
+        r"\b\s*[:,]?\s*(?P<q>.*)$", re.IGNORECASE)),
+
     # --- study assistant (before go_chapter: "summarize chapter 3") ---
     ("summarize",    re.compile(
         r"\b(summari[sz]e|summary|sum up|key points|exam notes|revision notes|revise)\b"
@@ -209,6 +219,39 @@ def _summary_params(text: str) -> dict[str, Any]:
     return params
 
 
+_CHAPTER_ONE_RE = re.compile(
+    r"\bchapter\s+(?P<n>\d+|(?:twenty|thirty|forty|fifty)(?:[\s-]\w+)?|[a-z]+)", re.IGNORECASE
+)
+_QCOUNT_RE = re.compile(r"\b(?P<n>\d+|[a-z]+)\s+questions?\b", re.IGNORECASE)
+DEFAULT_QUIZ_QUESTIONS = 5
+MAX_QUIZ_QUESTIONS = 10
+
+
+def _chapter_number(text: str) -> int | None:
+    """Chapter number from "chapter two" / "chapter 2" (None when absent)."""
+    m = _CHAPTER_ONE_RE.search(text)
+    if not m:
+        return None
+    raw = m.group("n").replace("-", " ")
+    value = _word_to_int(raw)
+    if value is None:  # "chapter two with ..." -> only the first word counts
+        value = _word_to_int(raw.split()[0])
+    return value
+
+
+def _quiz_params(text: str) -> dict[str, Any]:
+    count = DEFAULT_QUIZ_QUESTIONS
+    m = _QCOUNT_RE.search(text)
+    if m:
+        value = _word_to_int(m.group("n"))
+        if value:
+            count = value
+    return {
+        "num_questions": max(1, min(count, MAX_QUIZ_QUESTIONS)),
+        "chapter": _chapter_number(text),
+    }
+
+
 # ---------------------------------------------------------------------------
 # Command dataclass
 # ---------------------------------------------------------------------------
@@ -228,7 +271,10 @@ class Command:
     - play_topic:    topic (str), book (str|None), class_hint (str|None)
     - forward/backward: seconds (int) — default 30
     - summarize:     mode, scope, chapter (int|None), book (str|None)
-    - ask:           question (str)
+    - ask:           question (str), awaiting_question (bool, only for the "ask a question" prefix), chapter
+    - generate_quiz: num_questions (1..10, default 5), chapter (int|None)
+    - read_summary:  chapter (int|None), mode
+    - stop_speech:   empty
     - all others:    empty
     """
 
@@ -281,6 +327,20 @@ def parse_command(text: str) -> Command:
 
         elif intent == "ask":
             params["question"] = (gd.get("q") or gd.get("q2") or text).strip()
+
+        elif intent == "ask_prefix":
+            intent = "ask"
+            question = (gd.get("q") or "").strip()
+            params["question"] = question
+            params["awaiting_question"] = not question
+            params["chapter"] = _chapter_number(question)
+
+        elif intent == "generate_quiz":
+            params.update(_quiz_params(text))
+
+        elif intent == "read_summary":
+            params["chapter"] = _chapter_number(text)
+            params["mode"] = _summary_params(text)["mode"]
 
         elif intent in ("forward", "backward"):
             raw_s = (gd.get("seconds") or "").strip()

@@ -155,3 +155,12 @@ class SummarizeResponse(BaseModel):
     summary_text: str
     language: str
     truncated: bool
+
+
+class AccessibilityAskRequest(BaseModel):
+    """Ask about one file (optionally one chapter) or a whole classroom; neither = general knowledge."""
+
+    question: str = Field(min_length=1, max_length=2000)
+    file_id: uuid.UUID | None = None
+    classroom_id: uuid.UUID | None = None
+    language: Literal["en", "ur"] = "en"

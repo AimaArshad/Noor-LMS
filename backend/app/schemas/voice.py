@@ -55,6 +55,12 @@ class VoiceCommandResponse(BaseModel):
     mode: str | None = None
     grounded: bool | None = None
     sources: list[VoiceSource] = Field(default_factory=list)
+    #: What the client should do with the action (file_id, chapter, question, ...).
+    params: dict[str, Any] = Field(default_factory=dict)
+    #: Reserved for spoken replies from the server (always null for now).
+    audio_url: str | None = None
+    #: "en" or "ur" (anything else becomes "en"); replies are English for now.
+    language: str = "en"
 
 
 class TranscribeResponse(BaseModel):

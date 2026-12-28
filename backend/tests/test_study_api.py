@@ -172,7 +172,7 @@ async def test_ask_outside_material_is_labelled(client: AsyncClient, llm) -> Non
     assert no_scope.json()["answer"].startswith(OUTSIDE_MARKER)
 
 
-async def test_voice_question_is_answered(client: AsyncClient, llm) -> None:  # noqa: ANN001
+async def test_voice_question_is_handed_to_the_client(client: AsyncClient, llm) -> None:  # noqa: ANN001
     ctx, fid = await _shared_doc(client)
     resp = await client.post(
         f"{API}/voice/command",
@@ -181,13 +181,16 @@ async def test_voice_question_is_answered(client: AsyncClient, llm) -> None:  # 
     )
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert body["intent"] == "ask" and body["action"] == "answer"
-    assert "Chlorophyll" in body["speech"] and body["reply_text"] == body["speech"]
+    # /voice/command only parses: the client then calls /accessibility/ask-and-speak
+    assert body["intent"] == "ask" and body["action"] == "ask_question"
+    assert body["params"]["question"].startswith("what does chlorophyll")
+    assert body["params"]["file_id"] == fid
+    assert llm.calls == 0
 
     summ = await client.post(
         f"{API}/voice/command", json={"text": "summarize this document", "file_id": fid}, headers=ctx["student"]
     )
-    assert summ.json()["action"] == "summarize"
+    assert summ.json()["action"] == "summarize_file"
     assert summ.json()["target"]["file_id"] == fid
 
 

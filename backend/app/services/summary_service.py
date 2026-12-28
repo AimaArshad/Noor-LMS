@@ -101,7 +101,9 @@ def split_for_llm(text: str, size: int) -> list[str]:
 async def _llm(router: LLMRouter, redis: Any, user_id: uuid.UUID, prompt: str, max_tokens: int) -> tuple[str, str]:  # noqa: ANN401
     system = _system_prompt()
     await ensure_budget(redis, user_id, estimate_tokens(system, prompt) + max_tokens)
-    result = await router.complete("summary", system, prompt, max_tokens=max_tokens, temperature=0.3)
+    result = await router.complete(
+        "summary", system, prompt, max_tokens=max_tokens, temperature=0.3, redis=redis, user_id=user_id
+    )
     await record_usage(redis, user_id, result.tokens)
     return result.text, result.provider
 

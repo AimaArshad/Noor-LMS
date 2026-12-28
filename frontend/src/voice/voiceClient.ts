@@ -33,12 +33,18 @@ export interface VoiceCommandResponse {
   action: string;
   target: VoiceTarget;
   speech: string;
-  /** Full answer to a spoken question (action "answer"). */
+  /** Text reply (e.g. "What is your question?"). */
   reply_text?: string | null;
-  /** Summary mode for action "summarize": "brief" | "detailed" | "exam". */
+  /** Summary mode for action "summarize_file": "brief" | "detailed" | "exam". */
   mode?: string | null;
   grounded?: boolean | null;
   sources?: VoiceSource[];
+  /** What to do with the action (file_id, chapter, question, num_questions, ...). */
+  params?: Record<string, unknown>;
+  /** Reserved: spoken reply from the server (always null for now). */
+  audio_url?: string | null;
+  /** "en" | "ur" */
+  language?: string;
 }
 
 export interface TranscribeResponse {

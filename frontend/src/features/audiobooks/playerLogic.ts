@@ -168,7 +168,9 @@ function cmdTarget(cmd: unknown): Record<string, unknown> {
 /** Study-assistant commands ("summarize ...", spoken questions) — not playback. */
 export function isStudyCommand(cmd: unknown): boolean {
   const w = cmdWords(cmd);
-  return w.has("summarize") || w.has("ask") || w.has("answer");
+  return (
+    w.has("summarize") || w.has("ask") || w.has("answer") || w.has("quiz") || w.has("speech") || w.has("summary")
+  );
 }
 
 /**

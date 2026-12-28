@@ -111,6 +111,7 @@ class TodoService:
             select(Quiz.id, Quiz.title, Quiz.due_at).where(
                 Quiz.classroom_id.in_(classroom_ids),
                 Quiz.published.is_(True),
+                Quiz.is_practice.is_(False),
                 ~q_has_row,
                 ~q_done,
             )

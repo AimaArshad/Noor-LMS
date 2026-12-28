@@ -129,6 +129,16 @@ class Quiz(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         Boolean, nullable=False, default=False, server_default=false()
     )
 
+    # AI-generated quizzes: who made it, from which file, and whether it is a private
+    # practice quiz (visible only to its creator).
+    created_by_id: Mapped[uuid.UUID | None] = uuid_fk("users.id", ondelete="SET NULL", nullable=True)
+    source_file_id: Mapped[uuid.UUID | None] = uuid_fk(
+        "files.id", ondelete="SET NULL", nullable=True
+    )
+    is_practice: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+
     classroom: Mapped[Classroom] = relationship(back_populates="quizzes")
     questions: Mapped[list[QuizQuestion]] = relationship(
         back_populates="quiz",

@@ -99,6 +99,10 @@ class Settings(BaseSettings):
     LLM_TIMEOUT_SECONDS: float = Field(default=240.0, gt=0)
     #: Estimated tokens one user may spend per day (Redis counter; 0 = unlimited).
     LLM_DAILY_TOKEN_BUDGET: int = Field(default=300_000, ge=0)
+    #: Tokens all users together may spend per calendar month (Redis counter).
+    LLM_MONTHLY_TOKEN_LIMIT: int = Field(default=500_000, ge=1)
+    #: Optional per-user monthly limit (empty / unset = off).
+    LLM_USER_MONTHLY_TOKEN_LIMIT: int | None = Field(default=None, ge=1)
     #: Per-IP limit for the /study endpoints that call an LLM.
     STUDY_RATE_LIMIT: str = "20/minute"
 
@@ -151,6 +155,11 @@ class Settings(BaseSettings):
         except ValueError as exc:
             raise ValueError(f"Invalid rate limit {value!r}; use e.g. '10/minute'") from exc
         return value
+
+    @field_validator("LLM_USER_MONTHLY_TOKEN_LIMIT", mode="before")
+    @classmethod
+    def _empty_is_off(cls, value: object) -> object:
+        return None if isinstance(value, str) and not value.strip() else value
 
     @field_validator("DATABASE_URL")
     @classmethod

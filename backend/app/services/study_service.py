@@ -448,7 +448,9 @@ async def answer_question(
     await ensure_budget(redis, user_id, estimated)
     # A local CPU model generates a few tokens per second: keep its answers short.
     max_tokens = 350 if router.prefers_local("chat") else 700
-    result = await router.complete("chat", _QA_SYSTEM, user_prompt, max_tokens=max_tokens, temperature=0.2)
+    result = await router.complete(
+        "chat", _QA_SYSTEM, user_prompt, max_tokens=max_tokens, temperature=0.2, redis=redis, user_id=user_id
+    )
     await record_usage(redis, user_id, result.tokens)
 
     answer = to_speakable(result.text)

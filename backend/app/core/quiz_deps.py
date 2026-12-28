@@ -59,6 +59,8 @@ async def get_quiz_access(
     quiz = await db.get(Quiz, quiz_id)
     if quiz is None:
         raise not_found
+    if quiz.is_practice and quiz.created_by_id != user.id:
+        raise not_found  # a private practice quiz is visible to its creator only
     try:
         access = await resolve_classroom_access(db, quiz.classroom_id, user)
     except HTTPException as exc:

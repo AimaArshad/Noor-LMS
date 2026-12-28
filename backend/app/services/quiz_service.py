@@ -224,9 +224,18 @@ class QuizService:
         published: bool | None,
         limit: int,
         offset: int,
+        viewer_id: uuid.UUID | None = None,
     ) -> Page[QuizSummary]:
-        """Newest-first page. Students only ever get published quizzes."""
+        """Newest-first page. Students only ever get published quizzes.
+
+        Practice quizzes are private: only their creator (``viewer_id``) sees them.
+        """
         conditions: list[Any] = [Quiz.classroom_id == classroom_id]
+        conditions.append(
+            Quiz.is_practice.is_(False) | (Quiz.created_by_id == viewer_id)
+            if viewer_id is not None
+            else Quiz.is_practice.is_(False)
+        )
         if not include_drafts:
             conditions.append(Quiz.published.is_(True))
         elif published is not None:

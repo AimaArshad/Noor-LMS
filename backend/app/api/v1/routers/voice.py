@@ -8,10 +8,11 @@ import asyncio
 import os
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import CurrentUser
+from app.core.rate_limit import limiter
 from app.core.redis import get_redis
 from app.db.session import get_db
 from app.services.llm_service import LLMRouter, get_llm_router
@@ -63,6 +64,7 @@ async def voice_command(
         user=user,
         audiobook_id=body.audiobook_id,
         file_id=body.file_id,
+        language=body.language,
         redis=redis,
         llm=llm,
     )
@@ -79,7 +81,9 @@ async def voice_command(
     summary="Transcribe audio to text (faster-whisper base.en)",
     responses={401: {}, 413: {}, 503: {}},
 )
+@limiter.limit("10/minute")
 async def transcribe_audio(
+    request: Request,
     user: CurrentUser,
     audio: Annotated[UploadFile, File(description="Audio file (WAV, WebM, MP3, OGG — max 10 MB)")],
 ) -> TranscribeResponse:
