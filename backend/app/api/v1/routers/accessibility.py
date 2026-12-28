@@ -180,3 +180,68 @@ async def list_voices(
         prefix = language.lower()
         voices = [v for v in voices if v.language.lower().startswith(prefix)]
     return voices
+
+# --------------------------------------------------------------------------- #
+# Summarize (raw text, a document, or one chapter)
+# --------------------------------------------------------------------------- #
+import hashlib  # noqa: E402
+from typing import Any  # noqa: E402
+
+from slowapi.util import get_remote_address  # noqa: E402
+from sqlalchemy.ext.asyncio import AsyncSession  # noqa: E402
+
+from app.core.deps import CurrentUser  # noqa: E402
+from app.core.file_access import require_file_access  # noqa: E402
+from app.core.redis import get_redis  # noqa: E402
+from app.db.session import get_db  # noqa: E402
+from app.schemas.accessibility import SummarizeRequest, SummarizeResponse  # noqa: E402
+from app.services import summarize_service  # noqa: E402
+from app.services.llm_service import LLMRouter, get_llm_router  # noqa: E402
+from app.services.text_extraction_service import get_chapter_text, get_or_extract_text  # noqa: E402
+
+SUMMARIZE_RATE_LIMIT = "5/minute"
+
+
+def _user_key(request: Request) -> str:
+    """Rate-limit per signed-in user (token hash); fall back to the client IP."""
+    auth = request.headers.get("authorization", "")
+    if auth:
+        return "user:" + hashlib.sha256(auth.encode()).hexdigest()[:24]
+    return get_remote_address(request)
+
+
+@router.post(
+    "/summarize",
+    response_model=SummarizeResponse,
+    summary="Summarize text, a document or one chapter",
+    responses={
+        403: {"description": "No access to the file"},
+        404: {"description": "File or chapter not found"},
+        422: {"description": "Invalid request, or extraction unavailable"},
+        429: {"description": "Rate limit or daily AI budget reached"},
+        503: {"description": "No AI provider available"},
+    },
+)
+@limiter.limit(SUMMARIZE_RATE_LIMIT, key_func=_user_key)
+async def summarize(
+    request: Request,
+    body: SummarizeRequest,
+    user: CurrentUser,
+    db: AsyncSession = Depends(get_db),
+    redis: Any = Depends(get_redis),
+    llm: LLMRouter = Depends(get_llm_router),
+) -> SummarizeResponse:
+    """Short spoken-style summary for blind students (see ``summarize_service``)."""
+    user_id = user.id
+    if body.file_id is not None:
+        await require_file_access(db, user, body.file_id)
+        if body.chapter is not None:
+            text = await get_chapter_text(db, body.file_id, body.chapter)
+        else:
+            text = await get_or_extract_text(db, body.file_id)
+    else:
+        text = body.text or ""
+    result = await summarize_service.summarize(llm, redis, user_id, text, body.language, body.style)
+    return SummarizeResponse(
+        summary_text=result.summary_text, language=body.language, truncated=result.truncated
+    )

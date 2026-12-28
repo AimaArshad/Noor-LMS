@@ -48,6 +48,9 @@ class FakeRedis:
         self.store[key] = value
         return True
 
+    async def get(self, key: str):  # noqa: ANN201
+        return self.store.get(key)
+
     async def aclose(self) -> None:
         return None
 

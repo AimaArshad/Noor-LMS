@@ -128,11 +128,15 @@ async def extraction_unavailable_handler(_: Request, _exc: Exception) -> JSONRes
     return error_response(422, "extraction unavailable", code="extraction_unavailable")
 
 
+async def chapter_not_found_handler(_: Request, _exc: Exception) -> JSONResponse:
+    return error_response(404, "chapter not found", code="chapter_not_found")
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     """Install the envelope handlers. Unhandled exceptions are handled by ``ErrorBoundaryMiddleware``."""
     # Imported here so this module stays importable without the service layer.
     from app.services.llm_service import LlmBudgetExceededError, LLMUnavailableError
-    from app.services.text_extraction_service import ExtractionUnavailableError
+    from app.services.text_extraction_service import ChapterNotFoundError, ExtractionUnavailableError
 
     app.add_exception_handler(StarletteHTTPException, http_exception_handler)  # type: ignore[arg-type]
     app.add_exception_handler(RequestValidationError, validation_exception_handler)  # type: ignore[arg-type]
@@ -140,3 +144,4 @@ def register_exception_handlers(app: FastAPI) -> None:
     app.add_exception_handler(LLMUnavailableError, llm_unavailable_handler)
     app.add_exception_handler(LlmBudgetExceededError, llm_budget_handler)
     app.add_exception_handler(ExtractionUnavailableError, extraction_unavailable_handler)
+    app.add_exception_handler(ChapterNotFoundError, chapter_not_found_handler)

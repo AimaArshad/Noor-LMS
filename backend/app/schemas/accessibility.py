@@ -8,7 +8,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Annotated
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.schemas.common import ORMModel, UpdateModel
 
@@ -119,3 +119,39 @@ class AccessibilitySettingsUpdate(UpdateModel):
     @classmethod
     def _check_voice(cls, v: str | None) -> str | None:
         return _validate_voice_id(v)
+
+
+# ---------------------------------------------------------------------------
+# Summarize
+# ---------------------------------------------------------------------------
+from typing import Literal  # noqa: E402
+
+
+class SummarizeRequest(BaseModel):
+    """Exactly one of ``file_id`` or ``text``; ``chapter`` only with ``file_id``."""
+
+    file_id: uuid.UUID | None = None
+    text: str | None = Field(default=None, max_length=200_000)
+    chapter: int | None = Field(default=None, ge=1, le=10_000)
+    language: Literal["en", "ur"] = "en"
+    style: Literal["brief", "detailed", "simple"] = "brief"
+
+    @field_validator("text")
+    @classmethod
+    def _strip(cls, value: str | None) -> str | None:
+        return value.strip() if value is not None else None
+
+    @model_validator(mode="after")
+    def _exactly_one_source(self) -> "SummarizeRequest":
+        has_text = bool(self.text)
+        if (self.file_id is None) == (not has_text):
+            raise ValueError("Provide exactly one of file_id or text")
+        if self.chapter is not None and self.file_id is None:
+            raise ValueError("chapter can only be used with file_id")
+        return self
+
+
+class SummarizeResponse(BaseModel):
+    summary_text: str
+    language: str
+    truncated: bool
