@@ -29,7 +29,7 @@ Teachers upload PDF / DOCX / PPTX / TXT material. The system turns it into chapt
 15. [Deploy on AWS](#15-deploy-on-aws)
 16. [Deploy on Azure (outline)](#16-deploy-on-azure-outline)
 17. [Git workflow](#17-git-workflow)
-18. [Demo-day checklist](#18-demo-day-checklist)
+18. [Demo walkthrough and checklist](#18-demo-walkthrough-and-checklist)
 
 ---
 
@@ -55,6 +55,11 @@ Teachers upload PDF / DOCX / PPTX / TXT material. The system turns it into chapt
 - **Free-tier LLMs with automatic fallback:** Groq, Gemini, DeepSeek and local Ollama, tried in the order you configure.
 - **Safety:** per-user daily token budget (Redis), rate limits, document text treated as untrusted (prompt-injection guard),
   and `422 "extraction unavailable"` when a file has no readable text (the model is never asked to guess).
+- **Document assistant** (Study tab): choose a file, then Summarize, Ask (typed or spoken), Ask without a document,
+  Play answer (Piper audio), or Generate quiz. Screen-reader and keyboard friendly.
+- **AI quizzes:** a student gets a private practice quiz from a document or chapter; a teacher gets a draft quiz to review.
+- **Voice in English and Urdu** (Urdu script and Roman Urdu): summarize, ask, quiz me, read the summary, stop reading.
+- **Monthly token budget** (global, optional per user) on top of the daily per-user budget.
 - Study tab in every classroom, and a study panel inside the audiobook player.
 
 **Voice and keyboard**
@@ -150,6 +155,9 @@ Copy `backend/.env.example` to `backend/.env` and fill it in. **Never commit `.e
 | `LLM_CHAT_PROVIDERS` / `LLM_SUMMARY_PROVIDERS` | e.g. `groq,gemini,deepseek,ollama` |
 | `OLLAMA_ENABLED`, `OLLAMA_BASE_URL`, `OLLAMA_MODEL` | Local model (from Docker use `http://host.docker.internal:11434`) |
 | `LLM_DAILY_TOKEN_BUDGET` | Tokens per user per day (default 300000) |
+| `LLM_MONTHLY_TOKEN_LIMIT` | Tokens all users together may use per month (default 500000). Over it: `429 llm_budget_exhausted` |
+| `LLM_USER_MONTHLY_TOKEN_LIMIT` | Optional per-user monthly limit; leave empty to turn it off |
+| `OLLAMA_NUM_CTX` | Context size sent to Ollama (default 8192) |
 | `STUDY_RATE_LIMIT` | Default `20/minute` |
 
 ## 7. Run with Docker
@@ -178,20 +186,40 @@ npm run dev                   # http://localhost:5173  (open in Chrome)
 
 ## 8. Run locally (no Docker for the app)
 
+This project uses **uv** (<https://docs.astral.sh/uv/>). There is no `pyproject.toml`: dependencies are in
+`backend/requirements.txt` and `backend/requirements-dev.txt`, so you use `uv venv` and `uv pip`.
+
 ```powershell
 docker compose up -d postgres redis        # only the databases
+docker compose stop backend worker         # free port 8000 if the Docker backend is running
+
 cd backend
-python -m venv .venv                       # or: uv venv --python 3.12
-.venv\Scripts\Activate.ps1
-pip install -r requirements.txt -r requirements-dev.txt     # or: uv pip install ...
-copy .env.example .env                     # then add your keys
-python -m alembic upgrade head
+uv venv --python 3.12                      # first time only: creates backend\.venv
+.venv\Scripts\Activate.ps1                 # every new terminal (if blocked: Set-ExecutionPolicy -Scope Process RemoteSigned)
+uv pip install -r requirements.txt -r requirements-dev.txt     # first time, and after requirements change
+copy .env.example .env                     # first time only, then add your keys and ?ssl=disable (see section 6)
+python -m alembic upgrade head             # first time and after every new migration (currently up to a8b9c0d1e2f3)
 python -m uvicorn app.main:app --reload --reload-dir app
 ```
 
+No activation? `uv run` works too: `uv run --no-project python -m uvicorn app.main:app --reload --reload-dir app`.
 Always use `python -m alembic` / `python -m pytest` so the virtual environment's copy runs.
 The API and the Celery worker must run in the **same environment** (both Docker or both local).
 Local worker: `celery -A app.worker.celery_app worker --loglevel=info -P solo` (needs ffmpeg and the Piper voice files).
+
+Frontend (second terminal):
+
+```powershell
+cd frontend
+npm install                                # first time
+copy .env.example .env                     # first time
+npm run dev                                # http://localhost:5173, open in Chrome
+```
+
+**No new packages were needed for the latest features.** The backend uses what is already in `requirements.txt`
+(`httpx`, `redis`, `slowapi`, `rapidfuzz`, ...) and the frontend uses what is already in `package.json`.
+After pulling new code you only run `uv pip install -r requirements.txt` (if `requirements.txt` changed),
+`python -m alembic upgrade head` and `npm install`.
 
 Pinned on purpose: `bcrypt==4.0.1` (passlib), `av>=14,<16` (faster-whisper). `requirements.txt` must stay UTF-8.
 
@@ -207,7 +235,12 @@ npx vitest run
 npm run build                    # type-check (tsc -b) and build
 ```
 
-- The test database is `educonnect_test`; tests never touch your dev database.
+- The test database is `educonnect_test`; tests never touch your dev database. Two test runs at the same time collide
+  ("type already exists"): wait for one to finish, or point the second at another database with
+  `$env:TEST_DATABASE_URL = "postgresql+asyncpg://user:pass@localhost:5432/educonnect_test2?ssl=disable"`.
+- `alembic check` on a Postgres without pgvector reports only the missing `document_chunks.embedding` column. That is expected;
+  use a pgvector image (for example `pgvector/pgvector:pg16`) to get a clean result.
+- The frontend has no browser test library: the assistant panel is tested by rendering its markup and by testing what each button calls.
 - pgvector is optional: if the extension is missing the tests skip the embedding column and use keyword search.
 - `test_real_synthesis_produces_mp3` needs a working ffmpeg; on locked-down Windows machines it can fail with "Access is denied".
 
@@ -320,7 +353,12 @@ Interactive docs at <http://localhost:8000/docs>. Main study endpoints (all need
 | `POST /api/v1/study/files/{file_id}/summary` | Start or fetch a summary (`202` while pending) |
 | `GET /api/v1/study/files/{file_id}/summary` | Poll the summary |
 | `POST /api/v1/study/ask` | Ask a question (optionally with `file_id`) |
-| `POST /api/v1/voice/command` | Voice sentence -> action and spoken reply (now includes summarize / ask) |
+| `POST /api/v1/accessibility/summarize` | Quick summary of text, a file or one chapter (5/min) |
+| `POST /api/v1/accessibility/ask` | Question about a file / class / general knowledge (10/min) |
+| `POST /api/v1/accessibility/ask-and-speak` | Same, answer as Piper MP3; headers `X-Answer-Text`, `X-Grounded` (5/min) |
+| `POST /api/v1/quizzes/generate` | AI quiz from a file or chapter (3/min). Students: private practice quiz; teachers: draft |
+| `POST /api/v1/quizzes/generate-and-speak` | Same, returns the first question as MP3 (`X-Quiz-Id`) |
+| `POST /api/v1/voice/command` | Voice sentence (English or Urdu) -> `action` + `params`; never calls the AI itself. Actions: `summarize_file`, `ask_question`, `generate_quiz`, `read_summary`, `stop_speech` and the playback ones |
 | `POST /api/v1/voice/transcribe` | Server speech-to-text fallback |
 | `POST /api/v1/accessibility/tts` | Piper synthesis (used to read summaries aloud) |
 
@@ -446,9 +484,50 @@ git push
 
 Check that `git status` shows no `.env`, `storage/`, `*.mp3`, `physics_audio/`, `.venv/`, `node_modules/` or helper scripts before committing.
 
-## 18. Demo-day checklist
+## 18. Demo walkthrough and checklist
 
-1. Start Docker Desktop, then `docker compose up -d postgres redis backend worker`; `docker compose ps` shows everything Up.
+### Run it (about 10 minutes the first time)
+
+1. Start **Docker Desktop**, then in the project folder: `docker compose up -d postgres redis` and `docker compose stop backend worker`.
+2. Backend: `cd backend`, activate the venv, `python -m alembic upgrade head`, then
+   `python -m uvicorn app.main:app --reload --reload-dir app` (wait for "Application startup complete").
+   Check `backend\.env` has `GROQ_API_KEY` or `GEMINI_API_KEY` and `?ssl=disable` in `DATABASE_URL`.
+3. Frontend: `cd frontend`, `npm run dev`, open <http://localhost:5173> in **Chrome**.
+4. Register a **teacher** and a **student** (use a private window for the second). Teacher: create a class, copy the join code.
+   Student: join with the code.
+5. Teacher: **Audiobooks** tab, upload a short PDF/DOCX/TXT (one or two pages with a "Chapter 1 ..." heading), wait for **Ready**.
+   Also post the same file as a **Material** (Classwork) so it appears in the Study tab.
+
+### What to show (student, about 5 minutes)
+
+| Step | Do | Expect |
+|---|---|---|
+| 1 | Open the class **Study** tab | "Document assistant" at the top; your file is in the Document list |
+| 2 | Choose the file, press **Summarize** | "Working on it..." then the summary; focus lands on the "Summary" heading |
+| 3 | Type "What is ... ?" (something from the file), press Enter | An answer from the document |
+| 4 | Tick **Ask without a document**, ask "Who discovered penicillin?" | Answer with the note "This answer is outside the provided material." |
+| 5 | Untick it, type a question, press **Play answer** | Piper reads the answer; the button becomes **Stop audio** |
+| 6 | Press **Generate quiz** | "Quiz ready." and the quiz page opens (private to you) |
+| 7 | Turn on **A11y** in the header, press `V` | "Voice control on. Press V to speak." |
+| 8 | Say "summarize this", then "read the summary", then "stop reading" | Summary is spoken, repeated, then stops ("Stopped.") |
+| 9 | Say "ask a question" | "What is your question?" then it listens; say the question, the answer is spoken |
+| 10 | Say "quiz me with three questions" | "Quiz ready." and the quiz opens |
+| 11 | Say "switch to Urdu", then "khulasa sunao" or "bab do ka khulasa" | Same actions from Urdu phrases; replies are English |
+| 12 | Teacher: open the Quizzes list | The student's practice quiz is **not** visible to the teacher or classmates |
+
+If a step fails: "No AI provider is configured" means the key is missing; a 429 means a rate/budget limit; "I can't read this
+file yet" means the file has no readable text.
+
+### Automated checks
+
+```powershell
+cd backend;  python -m pytest -q;  python -m alembic check      # see section 9 for the expected pgvector note
+cd frontend; npx vitest run; npm run build
+```
+
+### Demo-day checklist
+
+1. Start Docker Desktop, then `docker compose up -d postgres redis` (and `backend worker` if you run the app in Docker).
 2. `cd frontend; npm run dev`; open <http://localhost:5173> in **Chrome**.
 3. Log in as the student, open **Audiobooks**; press Play once to confirm sound.
 4. Open a class **Study** tab: summarize a short document and ask one question (check your API key works beforehand).
@@ -457,4 +536,4 @@ Check that `git status` shows no `.env`, `storage/`, `*.mp3`, `physics_audio/`, 
 7. Close other tabs that use the microphone. Use speakers or headphones at moderate volume.
 
 Suggested flow (5 minutes): teacher uploads a short file -> Ready -> student: "open audiobooks" -> "play physics 2nd year" ->
-"go to chapter two" -> "summarize chapter two" -> "what is Newton's second law" -> "pause".
+"go to chapter two" -> "summarize chapter two" -> "what is Newton's second law" -> "quiz me on this" -> "stop reading".
