@@ -343,5 +343,6 @@ class GeneratedQuestionRead(BaseModel):
 
 class QuizGenerateResponse(BaseModel):
     quiz_id: uuid.UUID
+    classroom_id: uuid.UUID
     is_practice: bool
     questions: list[GeneratedQuestionRead]

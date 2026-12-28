@@ -30,13 +30,7 @@ export function AudiobookVoiceRouter({ onCommand }: Props) {
             return;
           }
           const path = router.state.location.pathname;
-          // "summarize chapter 2 of biology" from anywhere: open that book; its study panel
-          // runs the summary. (On a player or study page the panel handles it in place.)
-          if (cmd.action === "summarize_file" && cmd.target?.audiobook_id) {
-            if (path === `/audiobooks/${cmd.target.audiobook_id}` || path.endsWith("/study")) return;
-            void router.navigate(`/audiobooks/${cmd.target.audiobook_id}`, { state: { pendingCommand: cmd } });
-            return;
-          }
+          // Study commands (summarize, ask, quiz...) are run by StudyVoiceHandler, not here.
           if (path.startsWith("/audiobooks/")) return;
           const id = wantsAudiobook(cmd);
           if (id) void router.navigate(`/audiobooks/${id}`, { state: { pendingCommand: cmd } });

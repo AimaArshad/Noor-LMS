@@ -19,6 +19,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { MODE_LABELS, studyApi, type AnswerSource, type SummaryMode } from "@/features/study/api";
 import { useReadAloud, type ReadAloud } from "@/features/study/useReadAloud";
 import { cn } from "@/lib/utils";
+import { useStudyState } from "@/features/study/studyStore";
 import { useVoice } from "@/voice/VoiceProvider";
 import {
   requestFromCommand,
@@ -259,7 +260,7 @@ interface AskCardProps {
 }
 
 export function AskCard({ fileIds = [], classroomId = null, scopeLabel, onBeforeRead }: AskCardProps) {
-  const { speak, accessibilityMode, listen, listening, onCommand } = useVoice();
+  const { speak, accessibilityMode, listen, listening } = useVoice();
   const [question, setQuestion] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
   const inputId = useId();
@@ -287,20 +288,15 @@ export function AskCard({ fileIds = [], classroomId = null, scopeLabel, onBefore
     },
   });
 
-  // A spoken question: the voice endpoint only parses it; this panel asks the study API
-  // (and reads the answer aloud in accessibility mode).
-  const askRef = useRef(ask.mutate);
+  // A spoken question is asked and read aloud by StudyVoiceHandler; show it here too.
+  const { lastAnswer } = useStudyState();
+  const shownAnswer = useRef(lastAnswer);
   useEffect(() => {
-    askRef.current = ask.mutate;
-  });
-  useEffect(
-    () =>
-      onCommand((cmd) => {
-        const q = cmd.action === "ask_question" ? cmd.params?.question : null;
-        if (typeof q === "string" && q.trim()) askRef.current(q.trim());
-      }),
-    [onCommand],
-  );
+    if (lastAnswer && lastAnswer !== shownAnswer.current) {
+      shownAnswer.current = lastAnswer;
+      add({ question: lastAnswer.question, answer: lastAnswer.answer, grounded: lastAnswer.grounded, sources: [] });
+    }
+  }, [lastAnswer, add]);
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -449,9 +445,7 @@ export function StudyPanel({
   useEffect(
     () =>
       onCommand((cmd) => {
-        if (cmd.action === "summarize_file" && (!cmd.target?.file_id || cmd.target.file_id === fileId)) {
-          setRequest(requestFromCommand(cmd, ctxRef.current.chapters, ctxRef.current.currentChapterId));
-        } else if (["pause", "stop", "stop_speech"].includes(cmd.action) && readingRef.current !== "idle") {
+        if (["pause", "stop", "stop_speech"].includes(cmd.action) && readingRef.current !== "idle") {
           pauseReading();
         }
       }),

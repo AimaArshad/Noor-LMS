@@ -67,8 +67,10 @@ export async function sendCommand(
   text: string,
   audiobookId?: string,
   fileId?: string,
+  language: "en" | "ur" = "en",
 ): Promise<VoiceCommandResponse> {
   const body: Record<string, unknown> = { text, audiobook_id: audiobookId ?? null };
+  if (language !== "en") body.language = language; // "en" is the server default
   if (fileId) body.file_id = fileId;
   // A spoken question is answered by the AI, which can take a while.
   const { data } = await api.post<VoiceCommandResponse>("/voice/command", body, { timeout: 240_000 });

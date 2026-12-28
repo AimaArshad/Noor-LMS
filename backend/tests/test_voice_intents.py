@@ -124,3 +124,50 @@ def test_precedence_regressions() -> None:
     assert parse_command("pause").intent == "pause"
     assert parse_command("read").intent == "play"
     assert parse_command("what is photosynthesis").intent == "ask"
+
+
+# ---------------------------------------------------------------------------
+# Urdu (Urdu script and Roman Urdu) -> the same intents
+# ---------------------------------------------------------------------------
+import pytest  # noqa: E402
+
+
+@pytest.mark.parametrize(
+    ("text", "intent", "key", "value"),
+    [
+        ("khulasa sunao", "summarize", "scope", "document"),
+        ("bab do ka khulasa", "summarize", "chapter", 2),
+        ("باب دو کا خلاصہ سنائیں", "summarize", "chapter", 2),
+        ("imtihan ke liye bab teen ka khulasa", "summarize", "mode", "exam"),
+        ("khulasa parho", "read_summary", "mode", "brief"),
+        ("sawal poochna hai", "ask", "awaiting_question", True),
+        ("سوال پوچھنا ہے", "ask", "awaiting_question", True),
+        ("photosynthesis kya hai", "ask", "question", "ask photosynthesis kya hai"[4:]),
+        ("quiz banao", "generate_quiz", "num_questions", 5),
+        ("teen sawal ka quiz banao", "generate_quiz", "num_questions", 3),
+        ("parhna band karo", "stop_speech", None, None),
+        ("madad", "help", None, None),
+        ("agla bab", "next_chapter", None, None),
+        ("bab teen kholo", "go_chapter", "chapter", 3),
+        ("میں کہاں ہوں", "where_am_i", None, None),
+    ],
+)
+def test_urdu_phrases_map_to_the_same_intents(text: str, intent: str, key: str | None, value: object) -> None:
+    cmd = parse_command(text, "ur")
+    assert cmd.intent == intent, (text, cmd)
+    if key:
+        assert cmd.params[key] == value
+
+
+def test_urdu_script_is_detected_without_the_language_flag() -> None:
+    assert parse_command("خلاصہ پڑھو").intent == "read_summary"
+
+
+def test_roman_urdu_is_not_applied_in_english_mode() -> None:
+    assert parse_command("madad").intent == "unknown"
+
+
+async def test_urdu_reply_stays_english(client: AsyncClient) -> None:
+    ctx = await classroom_context(client)
+    body = await _say(client, ctx, "madad", language="ur")
+    assert body["language"] == "ur" and body["intent"] == "help" and "commands" in body["speech"].lower()

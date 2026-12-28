@@ -99,6 +99,12 @@ def create_app() -> FastAPI:
             "Date",
             "X-Request-ID",
             "X-Total-Count",
+            "X-Answer-Text",
+            "X-Grounded",
+            "X-Quiz-Id",
+            "X-Classroom-Id",
+            "X-TTS-Engine",
+            "X-TTS-Voice",
         ],
     )
     app.add_middleware(

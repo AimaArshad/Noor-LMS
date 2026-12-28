@@ -252,6 +252,114 @@ def _quiz_params(text: str) -> dict[str, Any]:
     }
 
 
+
+# ---------------------------------------------------------------------------
+# Urdu voice commands (Urdu script and romanized "Roman Urdu")
+# ---------------------------------------------------------------------------
+# Urdu phrases are translated to the canonical English command, then parsed by the
+# normal table below, so every intent behaves exactly the same in both languages.
+# Replies stay English until Urdu speech is wired (accepted: language="ur").
+
+_URDU_SCRIPT_RE = re.compile(r"[\u0600-\u06FF]")
+_DIGITS_TRANS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+
+_UR_NUMBERS: dict[str, int] = {
+    "ek": 1, "aik": 1, "ایک": 1, "do": 2, "دو": 2, "teen": 3, "تین": 3,
+    "char": 4, "chaar": 4, "چار": 4, "panch": 5, "paanch": 5, "پانچ": 5,
+    "chay": 6, "chhe": 6, "che": 6, "chhay": 6, "چھ": 6, "saat": 7, "سات": 7,
+    "aath": 8, "ath": 8, "آٹھ": 8, "nau": 9, "نو": 9, "das": 10, "دس": 10,
+}
+_NUM = r"(?P<n>\d+|" + "|".join(sorted(map(re.escape, _UR_NUMBERS), key=len, reverse=True)) + r")"
+_UR_CHAPTER_RE = re.compile(
+    r"(?:\b(?:bab|baab)\b|باب)\s*(?:number\s*|نمبر\s*)?" + _NUM + r"(?!\w)"
+    r"|(?<!\w)" + _NUM.replace("?P<n>", "?P<n2>") + r"\s*(?:number\s*|نمبر\s*)?(?:ka|ki|کا|کی)?\s*(?:\b(?:bab|baab)\b|باب)",
+    re.IGNORECASE,
+)
+_UR_COUNT_RE = re.compile(_NUM + r"\s*(?:sawal(?:at)?|سوال(?:ات)?|questions?)", re.IGNORECASE)
+
+
+def has_urdu_script(text: str) -> bool:
+    return bool(_URDU_SCRIPT_RE.search(text))
+
+
+def _ur_number(raw: str | None) -> int | None:
+    if not raw:
+        return None
+    raw = raw.strip().lower()
+    return int(raw) if raw.isdigit() else _UR_NUMBERS.get(raw)
+
+
+def _ur_chapter(text: str) -> int | None:
+    m = _UR_CHAPTER_RE.search(text)
+    return _ur_number(m.group("n") or m.group("n2")) if m else None
+
+
+_UR_STOP = re.compile(r"band\s+karo|parh(?:na|ne)?\s+band|\bchup\b|بند\s*کرو|پڑھنا\s*بند|خاموش", re.I)
+_UR_PAUSE = re.compile(r"\bruko\b|ruk\s*jao|rukiye|رکو|رک\s*جاؤ|رکیے", re.I)
+_UR_SUMMARY = re.compile(r"khula+sa|khulasah|summary|خلاصہ|خلاصه", re.I)
+_UR_READ = re.compile(r"parh|sun(?:a|ao)\s*kar|پڑھ|سن", re.I)
+_UR_EXAM = re.compile(r"imtihan|exam|امتحان|revision", re.I)
+_UR_QUIZ = re.compile(r"\bquiz\b|کوئز|imtihan\s+lo|امتحان\s+لو|(?:mera|meri)\s+test|\btest\s+lo\b|ٹیسٹ", re.I)
+_UR_ASK_ONLY = re.compile(
+    r"^(?:(?:mera|meri)\s+)?(?:sawal|saval|sawaal)(?:\s+(?:poochna|puchna|poochhna|karna|pochna))?(?:\s+hai)?$"
+    r"|^(?:میرا\s+)?سوال(?:\s+(?:پوچھنا|کرنا))?(?:\s+ہے)?$",
+    re.I,
+)
+_UR_ASK_PREFIX = re.compile(r"^(?:sawal|saval|سوال)\s*[:،,]?\s+(?P<q>.+)$", re.I)
+_UR_QUESTION_WORD = re.compile(
+    r"\b(?:kya|kyun|kyon|kaise|kaun|kab|kahan|kitna|kitne|samjhao)\b|(?:^|\s)(?:کیا|کیوں|کیسے|کون|کب|کہاں|کتنا|کتنے|سمجھاؤ)(?:\s|$)",
+    re.I,
+)
+_UR_SIMPLE: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"madad|مدد|kya\s+bol\s+sakta|کیا\s+بول", re.I), "help"),
+    (re.compile(r"agla\s+bab|اگلا\s+باب", re.I), "next chapter"),
+    (re.compile(r"pichla\s+bab|pichhla\s+bab|پچھلا\s+باب", re.I), "previous chapter"),
+    (re.compile(r"main\s+kahan|میں\s+کہاں", re.I), "where am i"),
+    (re.compile(r"jari\s+rakho|dobara\s+shuru|phir\s+se\s+chalao|جاری\s+رکھو|دوبارہ\s+شروع", re.I), "resume"),
+    (re.compile(r"\btez\b|تیز", re.I), "faster"),
+    (re.compile(r"dheere|dhire|آہستہ|دھیرے", re.I), "slower"),
+    (re.compile(r"chalao|shuru\s+karo|چلاؤ|شروع\s*کرو", re.I), "play"),
+]
+
+
+def translate_urdu(text: str) -> str | None:
+    """Canonical English command for an Urdu / Roman-Urdu utterance, or None."""
+    t = " ".join(text.translate(_DIGITS_TRANS).strip().lower().split())
+    t = re.sub(r"[.!?،؟]+$", "", t).strip()
+    if not t:
+        return None
+    chapter = _ur_chapter(t)
+    where = f" chapter {chapter}" if chapter else ""
+
+    if _UR_STOP.search(t):
+        return "stop reading"
+    if _UR_PAUSE.search(t):
+        return "pause"
+    if _UR_SUMMARY.search(t):
+        if _UR_READ.search(t) and not re.search(r"sun(?:a|ao)\b(?!\s*kar)|سنا(?!\s*کر)", t):
+            return "read the summary"
+        if _UR_EXAM.search(t):
+            return f"exam notes for{where}" if chapter else "exam notes"
+        return f"summarize{where}" if chapter else "summarize this"
+    if _UR_QUIZ.search(t):
+        count = _UR_COUNT_RE.search(t)
+        n = _ur_number(count.group("n")) if count else None
+        return f"quiz me with {n} questions" if n else "quiz me"
+    if _UR_ASK_ONLY.match(t):
+        return "ask a question"
+    m = _UR_ASK_PREFIX.match(t)
+    if m:
+        return f"ask {m.group('q')}"
+    for pattern, command in _UR_SIMPLE:
+        if pattern.search(t):
+            return command
+    if chapter:
+        return f"go to chapter {chapter}"
+    if _UR_QUESTION_WORD.search(t):
+        return f"ask {t}"
+    return None
+
+
 # ---------------------------------------------------------------------------
 # Command dataclass
 # ---------------------------------------------------------------------------
@@ -283,7 +391,7 @@ class Command:
 # Public entry point
 # ---------------------------------------------------------------------------
 
-def parse_command(text: str) -> Command:
+def parse_command(text: str, language: str = "en") -> Command:
     """Parse a voice transcript into a :class:`Command`.
 
     Strips leading/trailing whitespace, folds multiple spaces, then tries
@@ -297,6 +405,8 @@ def parse_command(text: str) -> Command:
         A :class:`Command` with ``intent`` and ``params``.
     """
     text = " ".join(text.strip().split())  # normalise whitespace
+    if language == "ur" or has_urdu_script(text):
+        text = translate_urdu(text) or text
 
     for intent, pattern in _INTENT_TABLE:
         m = pattern.search(text)

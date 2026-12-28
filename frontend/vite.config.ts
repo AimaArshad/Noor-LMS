@@ -13,6 +13,6 @@ export default defineConfig({
   // 5173 is the origin the backend's CORS_ORIGINS allows by default.
   server: { host: true, port: 5173, strictPort: true },
   preview: { port: 5173 },
-  // Unit tests cover pure logic (grouping, validation, formatting); no DOM needed.
-  test: { environment: 'node', include: ['src/**/*.test.ts'] },
+  // Unit tests cover pure logic (grouping, validation, formatting) and server-rendered markup; no DOM needed.
+  test: { environment: 'node', include: ['src/**/*.test.ts', 'src/**/*.test.tsx'] },
 })

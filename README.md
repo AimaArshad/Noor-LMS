@@ -247,42 +247,68 @@ Turn on **A11y**, press **V** (or click the microphone), wait a moment, then say
 | "go to physics chapter 2 class 1st year" | Chapter 2 of the matching book |
 | "play topic kinetic theory" | Jumps to that topic |
 | "go to page 23" | Jumps to a page |
-| "summarize this" / "give me a summary" | Brief summary of the open file or book, read aloud |
-| "summarize chapter two" | Summary of chapter 2 |
+| "summarize this" / "give me a summary" | Summarizes the open file or audiobook, read aloud |
+| "summarize chapter two" | Summarizes chapter 2 |
 | "summarize in detail" | Detailed summary |
 | "exam notes" / "key points" / "revise this" | Exam-revision summary |
 | "what is this chapter about" | Brief summary |
-| "ask what is Newton's second law" | Spoken answer from the document |
+| "read the summary" / "play the summary" | Plays the last summary aloud again ("There is no summary yet. Say summarize first." if none) |
+| "ask a question" / "I have a question" | Starts voice Q&A: the assistant says "What is your question?" and listens for the question |
+| "ask a question about chapter two" | Asks that question about the open file |
+| "ask what is Newton's second law" | Spoken answer from the open document |
 | "what is ..." / "why ..." / "how ..." / "explain ..." / "define ..." | Any question is answered the same way |
-| "I have a question ..." / "question: ..." | Question |
+| "quiz me on this" / "test me" | Generates a quiz from the open file (students get a private practice quiz; teachers a draft) |
+| "make a quiz with five questions" | Quiz with 5 questions (1 to 10) |
+| "stop reading" / "cancel" | Stops speech and audio and cancels any request in progress |
+| "what can I say" / "help" | Reads the updated command list |
+| "switch to Urdu" / "switch to English" | Changes the language you speak to the assistant |
+
+If the answer is not in the document the assistant says "This is outside the provided material." before answering.
+After each result the assistant keeps the summary, so "read the summary" works until you summarize something else.
 
 If nothing is found the assistant says so aloud. Questions the documents cannot answer are answered from general knowledge and
 announced as "outside the provided material". Long answers can take 10-60 seconds on a slow local model; the assistant says
 "One moment, I am working on it." first.
 
-### Urdu *(planned: teammate branch, not in this code yet)*
+### Urdu (commands work; replies stay English for now)
 
-Urdu voice replies and Urdu OCR come with the teammate's merge. The API already **accepts `language="ur"`** in
-`/voice/command` (default stays `"en"` and replies stay English until then). Proposed Urdu phrases to implement and test:
+Say **"switch to Urdu"** (or choose *Urdu* in the Voice language box of the Study tab) and the microphone listens in
+`ur-PK`. Both **Urdu script** and **Roman Urdu** are understood; the server turns them into the same commands as English.
+Replies are still spoken in English until the teammate's Urdu voice is merged.
 
-| Urdu (proposed) | Meaning |
-|---|---|
-| "khulasa sunao" | Summarize this |
-| "bab do ka khulasa" | Summarize chapter two |
-| "sawal poochna hai" | I have a question |
-| "shuru karo" / "ruko" | Play / pause |
-| "agla bab" / "pichla bab" | Next / previous chapter |
-| "tez" / "aahista" | Faster / slower |
-| "madad" | Help |
+| Roman Urdu | Urdu script | Same as |
+|---|---|---|
+| "khulasa sunao" | خلاصہ سنائیں | "summarize this" |
+| "bab do ka khulasa" | باب دو کا خلاصہ | "summarize chapter two" |
+| "imtihan ke liye bab teen ka khulasa" | | "exam notes for chapter three" |
+| "khulasa parho" | خلاصہ پڑھو | "read the summary" |
+| "sawal poochna hai" / "mera sawal hai" | سوال پوچھنا ہے | "ask a question" |
+| "photosynthesis kya hai" | (any question with کیا / کیوں / کیسے) | asks the question |
+| "quiz banao" / "teen sawal ka quiz banao" | کوئز بناؤ | "quiz me" / "quiz me with 3 questions" |
+| "parhna band karo" / "band karo" | پڑھنا بند کرو | "stop reading" |
+| "ruko" / "ruk jao" | رکو | "pause" |
+| "chalao" / "shuru karo" | چلاؤ | "play" |
+| "jari rakho" | جاری رکھو | "resume" |
+| "agla bab" / "pichla bab" | اگلا باب / پچھلا باب | next / previous chapter |
+| "bab teen kholo" | باب تین | "go to chapter three" |
+| "tez" / "dheere" | تیز / آہستہ | faster / slower |
+| "main kahan hoon" | میں کہاں ہوں | "where am I" |
+| "madad" | مدد | "help" |
+| "switch to English" / "english mein bolo" | انگریزی | back to English |
 
-(Urdu script versions will be added together with the Urdu speech-recognition language setting `ur-PK`.)
+Speech recognition in Urdu depends on the browser (Chrome supports `ur-PK`). Questions spoken in Urdu are sent to the model as
+they are; Urdu summaries and answers need the teammate's Urdu work to be read well.
+
+### Study tab (screen reader and keyboard)
+The **Document assistant** at the top of the Study tab does the same things with buttons: choose a document, optional chapter
+number, **Summarize**, **Generate quiz**, **Ask** (Enter), **Ask by voice**, **Ask without a document**, **Play answer**.
+Progress and results are announced politely, focus moves to the result heading, and nothing plays until you press a button.
 
 ### Keyboard (no voice needed)
 Space play/pause - Left/Right skip 30 s - `[` `]` slower/faster - `N` / `P` chapters - `V` voice.
 
 ### Known voice gaps
-"where am I" is recognised but does not read the position yet. Quizzes by voice, "read the summary again" and a dedicated
-"stop reading" command are planned (see section 14); say "stop" or press the microphone to interrupt speech for now.
+"where am I" is recognised but does not read the position yet. Urdu replies are English until the Urdu voice is merged.
 
 ## 12. API overview
 
@@ -327,11 +353,9 @@ Do not send Swagger's placeholder `3fa85f64-...` as an id.
 (`alembic merge`), keep **one** `FileExtraction` model and one `file_extractions` table, then run the tests.
 
 **Can be added later**
-- Urdu: voice commands, replies, summaries and answers in Urdu, speech recognition in `ur-PK`.
-- Quiz generation by voice ("quiz me on this") from a document, including private practice quizzes for students.
-- Spoken answers rendered by the server with Piper (`ask-and-speak`) instead of the browser voice.
-- Monthly/global LLM token budget and an admin usage page; per-user usage history.
-- "read the summary again" and "stop reading" voice commands; "where am I".
+- Urdu replies, summaries and answers read in an Urdu voice (commands already work).
+- An admin page for the monthly LLM token budget and per-user usage history.
+- "where am I" reading the position; the quiz explanation text is not saved with a quiz yet.
 - Flash cards and an exam planner; study progress per student; teacher view of what students asked (with consent).
 - Students requesting audio for a single chapter; skipping cover/contents pages in audiobooks.
 - Stale-build recovery for audiobooks, notification WebSocket fix.

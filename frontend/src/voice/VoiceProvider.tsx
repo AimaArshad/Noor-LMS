@@ -30,6 +30,14 @@ import { AudiobookVoiceRouter } from "@/features/audiobooks/AudiobookVoiceRouter
 import { resolveNavigation } from "@/features/audiobooks/voiceNavigation";
 import { useSpeechRecognition } from "@/voice/useSpeechRecognition";
 import { useSpeak } from "@/voice/useSpeak";
+import { StudyVoiceHandler } from "@/features/study/StudyVoiceHandler";
+import { STUDY_ACTIONS } from "@/features/study/studyVoice";
+import {
+  detectLanguageSwitch,
+  setVoiceLanguage,
+  useVoiceLanguage,
+  type VoiceLanguage,
+} from "@/voice/voiceLanguage";
 
 // ---------------------------------------------------------------------------
 // Accessibility settings (backend schema)
@@ -72,6 +80,11 @@ interface VoiceContextValue {
   setActiveFile: (id: string | null) => void;
   /** Stop any voice reply that is being spoken. */
   stopSpeaking: () => void;
+  /** Make the next thing the user says the question, and start listening. */
+  askByVoice: () => void;
+  /** Language the user speaks (commands are understood in both; replies are English). */
+  language: VoiceLanguage;
+  setLanguage: (lang: VoiceLanguage) => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -102,6 +115,9 @@ export function VoiceProvider({ children, audiobookId }: VoiceProviderProps) {
   const [accessibilityMode, setAccessibilityModeState] = useState(false);
   const [activeAudiobookId, setActiveAudiobookId] = useState<string | null>(null);
   const [activeFileId, setActiveFileId] = useState<string | null>(null);
+  const language = useVoiceLanguage();
+  /** True after "ask a question": the next transcript IS the question. */
+  const awaitingQuestion = useRef(false);
 
   useEffect(() => {
     void api
@@ -176,6 +192,32 @@ export function VoiceProvider({ children, audiobookId }: VoiceProviderProps) {
       // A question to the AI can take a while: say so, so the student knows it is working.
       const thinking = window.setTimeout(() => announce("One moment, I am working on it."), 2500);
       try {
+        const switchTo = detectLanguageSwitch(transcript);
+        if (switchTo) {
+          window.clearTimeout(thinking);
+          setVoiceLanguage(switchTo);
+          announce(
+            switchTo === "ur"
+              ? "Listening for Urdu commands. My replies are in English."
+              : "Listening for English commands.",
+          );
+          return;
+        }
+        if (awaitingQuestion.current) {
+          // The student was asked "What is your question?": this transcript is the question.
+          awaitingQuestion.current = false;
+          window.clearTimeout(thinking);
+          const q: VoiceCommandResponse = {
+            intent: "ask",
+            action: "ask_question",
+            target: { audiobook_id: null, section_seq: null, segment_seq: null, page: null },
+            speech: "Let me look that up.",
+            params: { question: transcript, file_id: activeFileId, language },
+            language,
+          };
+          handlersRef.current.forEach((h) => h(q));
+          return;
+        }
         // Local voice navigation first (home, classes, audiobooks, play <book>), then the backend.
         const cmd =
           (await resolveNavigation(transcript)) ??
@@ -183,10 +225,11 @@ export function VoiceProvider({ children, audiobookId }: VoiceProviderProps) {
             transcript,
             audiobookId ?? activeAudiobookId ?? undefined,
             activeFileId ?? undefined,
+            language,
           ));
         window.clearTimeout(thinking);
-        // Always announce the speech sentence
-        announce(cmd.speech);
+        // Study commands speak for themselves (cue, result, errors); announce the rest.
+        if (!STUDY_ACTIONS.has(cmd.action)) announce(cmd.speech);
         // Notify all registered handlers
         handlersRef.current.forEach((h) => h(cmd));
       } catch {
@@ -194,13 +237,18 @@ export function VoiceProvider({ children, audiobookId }: VoiceProviderProps) {
         announce("Sorry, I could not process that command.");
       }
     })();
-  }, [transcript, audiobookId, activeAudiobookId, activeFileId, announce]);
+  }, [transcript, audiobookId, activeAudiobookId, activeFileId, announce, language]);
 
   // --- listen() ---
   const listen = useCallback(() => {
     stopSpeak();
     startRecognition();
   }, [stopSpeak, startRecognition]);
+
+  const askByVoice = useCallback(() => {
+    awaitingQuestion.current = true;
+    listen();
+  }, [listen]);
 
   // --- Accessibility mode announcement on first enable ---
   const prevA11yRef = useRef(accessibilityMode);
@@ -224,8 +272,11 @@ export function VoiceProvider({ children, audiobookId }: VoiceProviderProps) {
       setActiveAudiobook: setActiveAudiobookId,
       setActiveFile: setActiveFileId,
       stopSpeaking: stopSpeak,
+      askByVoice,
+      language,
+      setLanguage: setVoiceLanguage,
     }),
-    [accessibilityMode, setAccessibilityMode, settings, listen, listening, onCommand, announce, stopSpeak],
+    [accessibilityMode, setAccessibilityMode, settings, listen, listening, onCommand, announce, stopSpeak, askByVoice, language],
   );
 
   return (
@@ -249,6 +300,12 @@ export function VoiceProvider({ children, audiobookId }: VoiceProviderProps) {
         }}
       />
       <AudiobookVoiceRouter onCommand={onCommand} />
+      <StudyVoiceHandler
+        onCommand={onCommand}
+        speak={announce}
+        stopSpeaking={stopSpeak}
+        listenForQuestion={askByVoice}
+      />
       {children}
     </VoiceContext.Provider>
   );

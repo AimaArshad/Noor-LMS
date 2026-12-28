@@ -10,6 +10,7 @@
  * Returns reactive state: { transcript, listening, error } and imperative { start, stop }.
  */
 
+import { getVoiceLanguage, recognitionLang } from "@/voice/voiceLanguage";
 import { useCallback, useRef, useState } from "react";
 
 import { transcribeBlob } from "@/voice/voiceClient";
@@ -137,7 +138,7 @@ export function useSpeechRecognition(): SpeechRecognitionState {
 
     const rec = new SR();
     nativeRef.current = rec;
-    rec.lang = "en-US";
+    rec.lang = recognitionLang(getVoiceLanguage());
     rec.continuous = false;
     rec.interimResults = false;
     rec.maxAlternatives = 1;

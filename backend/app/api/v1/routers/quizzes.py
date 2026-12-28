@@ -329,6 +329,7 @@ async def generate_quiz(
     quiz, questions = await _generate(body, user, db, redis, llm)
     return QuizGenerateResponse(
         quiz_id=quiz.id,
+        classroom_id=quiz.classroom_id,
         is_practice=quiz.is_practice,
         questions=[GeneratedQuestionRead(**vars_of(q)) for q in questions],
     )
@@ -371,5 +372,5 @@ async def generate_quiz_and_speak(
     return Response(
         content=mp3,
         media_type="audio/mpeg",
-        headers={"X-Quiz-Id": str(quiz.id), "X-TTS-Engine": "piper", "X-TTS-Voice": voice},
+        headers={"X-Quiz-Id": str(quiz.id), "X-Classroom-Id": str(quiz.classroom_id), "X-TTS-Engine": "piper", "X-TTS-Voice": voice},
     )

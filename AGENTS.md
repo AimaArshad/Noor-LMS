@@ -90,6 +90,9 @@ React 19 + FastAPI + Postgres (pgvector) + Redis + Celery + Ollama (qwen3-vl:4b)
   Urdu OCR fixtures/tests.
 - Do NOT add Urdu defaults, Urdu fixtures, or Urdu test cases.
 - Keep language defaults as "en". Keep OCR lang as "eng" only.
+- (Owner-approved exception, 2026-12-28) Urdu voice COMMAND phrases (Urdu script + Roman Urdu) live in
+  backend/app/services/voice_parser.py (`translate_urdu`) with tests in tests/test_voice_intents.py. Replies stay English;
+  Urdu TTS voices and Urdu OCR remain teammate-owned.
 - Voice intents should ACCEPT language="ur" in the request if sent (so the
   teammate can wire it later), but default to "en" and reply in English.
 

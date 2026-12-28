@@ -408,7 +408,7 @@ async def _resolve(
     file_id: uuid.UUID | None,
     language: str,
 ) -> VoiceCommandResponse:
-    cmd: Command = parse_command(text)
+    cmd: Command = parse_command(text, language)
     intent = cmd.intent
     params = cmd.params
 
