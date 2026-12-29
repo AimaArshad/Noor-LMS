@@ -27,10 +27,12 @@ EXPECTED_TABLES = {
     "audiobooks",
     "audiobook_sections",
     "audiobook_segments",
+    "document_pages",
+    "document_chunks",
     "playback_progress",
     # Study assistant (extraction cache, RAG chunks, summaries)
     "file_extractions",
-    "document_chunks",
+    "file_chunks",
     "document_summaries",
 }
 
@@ -47,7 +49,7 @@ def test_mappers_configure() -> None:
 def test_every_foreign_key_is_indexed() -> None:
     """Each FK column must lead at least one index, PK or unique constraint."""
     for table in Base.metadata.sorted_tables:
-        leading: set[str] = {list(idx.columns)[0].name for idx in table.indexes}
+        leading: set[str] = {list(idx.columns)[0].name for idx in table.indexes if idx.columns}  # skip expression indexes
         leading.add(list(table.primary_key.columns)[0].name)
         for constraint in table.constraints:
             if isinstance(constraint, (UniqueConstraint, PrimaryKeyConstraint)):

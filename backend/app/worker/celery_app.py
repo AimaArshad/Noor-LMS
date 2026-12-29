@@ -65,3 +65,55 @@ celery_app.conf.update(
     },
 )
 
+
+
+# --------------------------------------------------------------------------- #
+# Keep the vision model warm
+# --------------------------------------------------------------------------- #
+# Loading qwen3-vl into RAM takes several seconds on a laptop CPU. The worker
+# loads it as soon as it starts (and Ollama keeps it loaded), so the first
+# upload after a restart does not pay that cost. Runs in a background thread
+# and retries while the ollama container is still starting.
+from celery.signals import worker_process_init, worker_ready
+
+
+def warm_up_ocr_model(attempts: int = 10, wait_seconds: float = 6.0) -> bool:
+    import logging
+    import time
+
+    from app.ai.ollama_client import OllamaClient
+
+    log = logging.getLogger("educonnect.warm_up")
+    client = OllamaClient()
+    for attempt in range(1, attempts + 1):
+        started = time.monotonic()
+        if client.warm_up(settings.OCR_MODEL):
+            log.info("Model %s is loaded and warm (%.1fs)", settings.OCR_MODEL, time.monotonic() - started)
+            return True
+        if attempt < attempts:
+            time.sleep(wait_seconds)
+    log.warning("Could not warm up %s; the first upload will load it instead", settings.OCR_MODEL)
+    return False
+
+
+@worker_ready.connect
+def _warm_up_on_start(**_: object) -> None:
+    import threading
+
+    if not settings.OCR_WARM_UP_ON_START:
+        return
+    threading.Thread(target=warm_up_ocr_model, name="ollama-warm-up", daemon=True).start()
+
+
+@worker_process_init.connect
+def _warm_up_embedder_in_child(**_: object) -> None:
+    """The search-index embedder lives inside each worker process, so load it there."""
+    import threading
+
+    if not settings.OCR_WARM_UP_ON_START:
+        return
+    from app.ai.embeddings import warm_up_embedder
+    from app.ai.urdu_tts import get_urdu_voice
+
+    threading.Thread(target=warm_up_embedder, name="embedder-warm-up", daemon=True).start()
+    threading.Thread(target=get_urdu_voice, name="urdu-voice-load", daemon=True).start()

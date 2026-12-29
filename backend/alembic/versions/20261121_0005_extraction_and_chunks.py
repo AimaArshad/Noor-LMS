@@ -7,7 +7,7 @@ Create Date: 2026-11-21 00:00:00
 New tables
 ----------
 * file_extractions  - cached extracted text per file (PK: file_id)
-* document_chunks   - ~800-char chunks for RAG (embedding vector(768) NULL)
+* file_chunks   - ~800-char chunks for RAG (embedding vector(768) NULL)
 """
 
 from __future__ import annotations
@@ -70,7 +70,7 @@ def upgrade() -> None:
     )
 
     op.create_table(
-        "document_chunks",
+        "file_chunks",
         sa.Column("id", postgresql.UUID(as_uuid=True), nullable=False),
         sa.Column("file_id", postgresql.UUID(as_uuid=True), nullable=False),
         sa.Column("chunk_index", sa.Integer(), nullable=False),
@@ -85,21 +85,21 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(
             ["file_id"],
             ["files.id"],
-            name=op.f("fk_document_chunks_file_id_files"),
+            name=op.f("fk_file_chunks_file_id_files"),
             ondelete="CASCADE",
         ),
-        sa.PrimaryKeyConstraint("id", name=op.f("pk_document_chunks")),
+        sa.PrimaryKeyConstraint("id", name=op.f("pk_file_chunks")),
         sa.UniqueConstraint(
             "file_id",
             "chunk_index",
-            name="uq_document_chunks_file_id_chunk_index",
+            name="uq_file_chunks_file_id_chunk_index",
         ),
     )
-    op.create_index(op.f("ix_document_chunks_file_id"), "document_chunks", ["file_id"])
+    op.create_index(op.f("ix_file_chunks_file_id"), "file_chunks", ["file_id"])
 
 
 def downgrade() -> None:
-    op.drop_index(op.f("ix_document_chunks_file_id"), table_name="document_chunks")
-    op.drop_table("document_chunks")
+    op.drop_index(op.f("ix_file_chunks_file_id"), table_name="file_chunks")
+    op.drop_table("file_chunks")
     op.drop_table("file_extractions")
     # NOTE: do not drop the vector extension; other objects may depend on it.

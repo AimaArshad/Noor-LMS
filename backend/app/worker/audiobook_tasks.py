@@ -8,7 +8,9 @@ Pipeline
 2. Read the source file bytes from the local storage backend directly.
 3. Run ``extract_structure()`` synchronously (it uses asyncio.to_thread internally;
    we call it via asyncio.run to get a new event loop for each task).
-4. If status == needs_ocr → set ``status = needs_ocr`` with a human message, stop.
+4. Photos, ZIPs of photos and scanned PDFs (needs_ocr) go to the OCR path in
+   ``app.worker.ocr_build``: each page is read by the vision model and spoken
+   immediately, page by page.
 5. Delete stale sections/segments, insert fresh ones (idempotent rebuild).
 6. Mark ``status = synthesizing``.
 7. For each segment in order, synthesise with TTSService via asyncio.run;
@@ -222,10 +224,23 @@ def _build_audiobook_sync(audiobook_id_str: str) -> None:  # noqa: C901, PLR0912
             db.commit()
             return
 
+        # 3a. Photos / ZIP of photos: straight to OCR (no selectable text to extract)
+        from app.ai.page_images import is_image_upload
+        from app.worker.ocr_build import build_ocr_audiobook
+
+        if is_image_upload(file_obj.mime_type):
+            build_ocr_audiobook(db, ab, file_bytes, file_obj.mime_type)
+            return
+
         # 3. Extract structure
         try:
             book = _extract_book(file_bytes, file_obj.mime_type)
         except ExtractionError as exc:
+            if file_obj.mime_type == "application/pdf":
+                # Almost no selectable text: a scanned PDF. Read it with OCR instead.
+                task_logger.info("PDF %s has no usable text (%s); reading it with OCR", ab_id, exc)
+                build_ocr_audiobook(db, ab, file_bytes, file_obj.mime_type)
+                return
             task_logger.exception("Extraction failed for audiobook %s: %s", ab_id, exc)
             ab.status = AudiobookStatus.FAILED
             ab.error = str(exc)[:500]
@@ -238,15 +253,9 @@ def _build_audiobook_sync(audiobook_id_str: str) -> None:  # noqa: C901, PLR0912
             db.commit()
             raise
 
-        # 4. needs_ocr?
+        # 4. Scanned PDF with no selectable text -> read it with OCR instead
         if book.status == "needs_ocr":
-            ab.status = AudiobookStatus.NEEDS_OCR
-            ab.error = (
-                "This document appears to be a scanned image PDF with no selectable text. "
-                "OCR support is not yet available."
-            )
-            ab.page_count = len(book.pages)
-            db.commit()
+            build_ocr_audiobook(db, ab, file_bytes, file_obj.mime_type)
             return
 
         # 5. Insert sections + segments (delete stale data first for idempotency)
@@ -318,6 +327,15 @@ def _build_audiobook_sync(audiobook_id_str: str) -> None:  # noqa: C901, PLR0912
         ab.page_count = len(book.pages)
         ab.pages_approximate = getattr(book, "pages_are_approximate", False)
         db.commit()
+
+        # 5b. Voice Q&A index, before speech synthesis so questions work right away
+        try:
+            from app.services.indexing import index_book_pages
+
+            index_book_pages(db, ab, book.pages, book.sections)
+        except Exception:  # noqa: BLE001 - search must never fail the audiobook
+            db.rollback()
+            task_logger.exception("Indexing failed for %s", ab_id)
 
         # 6. Mark synthesizing
         ab.status = AudiobookStatus.SYNTHESIZING

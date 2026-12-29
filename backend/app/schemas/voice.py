@@ -61,6 +61,8 @@ class VoiceCommandResponse(BaseModel):
     audio_url: str | None = None
     #: "en" or "ur" (anything else becomes "en"); replies are English for now.
     language: str = "en"
+    #: For intent "ask": the question to send to POST /audiobooks/{id}/ask.
+    question: str | None = None
 
 
 class TranscribeResponse(BaseModel):

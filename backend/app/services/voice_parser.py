@@ -132,6 +132,18 @@ _INTENT_TABLE: list[tuple[str, re.Pattern[str]]] = [
         r"|\bwhat(?:'s|\s+is)\s+(?:this\s+|the\s+)?(?:chapter|book|document|lesson)\b.*\babout\b",
         re.IGNORECASE,
     )),
+    # ask: a question about the open book ("what is on page 4?", "explain the code on page 2",
+    # "where is kindness first mentioned?"). Checked before page/chapter navigation so a
+    # question that mentions a page is answered, not treated as "go to page".
+    ("ask", re.compile(
+        r"^(?:(?:ask|question|i\s+have\s+a\s+question)\b[\s,:]*(?P<question>.+)"
+        r"|(?P<q2>(?:what|what's|whats|why|how|who|whom|whose|when|which"
+        r"|where\s+(?:is|are|was|were|does|do|did)"
+        r"|explain|can\s+you\s+explain|could\s+you\s+explain|meaning\s+of"
+        r"|describe|define|tell\s+me|compare|is|are|does"
+        r"|write|list|give\s+me|in\s+which)\b.*))$",
+        re.IGNORECASE,
+    )),
     ("next_chapter", re.compile(r"\b(next chapter|skip chapter|forward chapter)\b", re.IGNORECASE)),
     ("previous_chapter", re.compile(r"\b(previous chapter|last chapter|back chapter|go back a chapter)\b", re.IGNORECASE)),
 
@@ -150,15 +162,6 @@ _INTENT_TABLE: list[tuple[str, re.Pattern[str]]] = [
     # play_topic: "play topic waves and motion", "find topic introduction"
     ("play_topic",   re.compile(
         r"\b(?:play|find|search|go\s+to)\s+topic\s+(?P<topic>.+)",
-        re.IGNORECASE,
-    )),
-
-    # ask: a spoken question, recognised by how it starts (so "explain why things
-    # fall faster" is a question, not "faster"). An explicit "question ..." works too.
-    ("ask",          re.compile(
-        r"^(?:(?:question|ask|i have a question)\s*[:,]?\s+)(?P<q>.+)$"
-        r"|^(?P<q2>(?:what|what's|whats|why|how|who|whom|whose|when|where|which|explain|define|"
-        r"describe|tell me|can you explain|could you explain|meaning of)\b.+)$",
         re.IGNORECASE,
     )),
 
@@ -436,7 +439,7 @@ def parse_command(text: str, language: str = "en") -> Command:
             params.update(_summary_params(text))
 
         elif intent == "ask":
-            params["question"] = (gd.get("q") or gd.get("q2") or text).strip()
+            params["question"] = (gd.get("question") or gd.get("q2") or text).strip()
 
         elif intent == "ask_prefix":
             intent = "ask"

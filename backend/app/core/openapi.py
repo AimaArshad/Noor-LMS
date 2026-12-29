@@ -99,6 +99,7 @@ OPENAPI_TAGS = [
         "name": "study",
         "description": "Document summaries and spoken question answering (study assistant).",
     },
+    {"name": "ai", "description": "Local AI models (handwriting OCR, voice Q&A): status and warm-up."},
 ]
 
 _ERROR_JSON = {"model": ErrorResponse}

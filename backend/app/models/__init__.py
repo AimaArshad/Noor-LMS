@@ -23,12 +23,14 @@ from app.models.quiz import Quiz, QuizAnswer, QuizAttempt, QuizOption, QuizQuest
 from app.models.material import Material
 from app.models.file import File
 from app.models.file_extraction import FileExtraction
-from app.models.document_chunk import DocumentChunk
+from app.models.file_chunk import FileChunk
 from app.models.document_summary import DocumentSummary
 from app.models.comment import Comment
 from app.models.notification import Notification
 from app.models.todo import TodoItem
 from app.models.audiobook import Audiobook, AudiobookSection, AudiobookSegment, PlaybackProgress
+from app.models.document_chunk import DocumentChunk
+from app.models.document_page import DocumentPage
 
 __all__ = [
     "Base",
@@ -51,9 +53,11 @@ __all__ = [
     "Classroom",
     "ClassroomMember",
     "Comment",
+    "DocumentChunk",
+    "DocumentPage",
     "File",
     "FileExtraction",
-    "DocumentChunk",
+    "FileChunk",
     "DocumentSummary",
     "Material",
     "Notification",

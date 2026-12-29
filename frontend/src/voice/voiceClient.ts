@@ -45,6 +45,8 @@ export interface VoiceCommandResponse {
   audio_url?: string | null;
   /** "en" | "ur" */
   language?: string;
+  /** For intent "ask": the question to send to POST /audiobooks/{id}/ask. */
+  question?: string | null;
 }
 
 export interface TranscribeResponse {

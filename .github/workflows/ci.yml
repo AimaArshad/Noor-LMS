@@ -18,7 +18,8 @@ jobs:
         working-directory: backend
     services:
       postgres:
-        image: postgres:16
+        # pgvector is needed by the notes search (migration: CREATE EXTENSION vector)
+        image: pgvector/pgvector:pg16
         env:
           POSTGRES_USER: educonnect
           POSTGRES_PASSWORD: educonnect
@@ -53,8 +54,8 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements*.txt
 
-      - name: System packages (audio tools used by the TTS code)
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg espeak-ng
+      - name: System packages (audio tools for TTS, Tesseract for printed Urdu)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg espeak-ng tesseract-ocr tesseract-ocr-urd tesseract-ocr-eng
 
       - name: Install Python dependencies
         run: |

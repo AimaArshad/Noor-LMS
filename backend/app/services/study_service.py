@@ -2,7 +2,7 @@
 
 Retrieval
 ---------
-* Chunks come from ``document_chunks`` (built lazily from the extracted text).
+* Chunks come from ``file_chunks`` (built lazily from the extracted text).
 * Keyword scoring is BM25 in plain Python (no extra dependency).
 * When chunk embeddings exist (optional Ollama embedding model + pgvector),
   vector hits (``<=>`` cosine distance, raw SQL) are merged in.
@@ -41,7 +41,7 @@ from app.models import (
     MemberRole,
     User,
 )
-from app.models.document_chunk import DocumentChunk
+from app.models.file_chunk import FileChunk
 from app.schemas.study import AnswerSource, AskResponse, HistoryTurn, StudySource
 from app.services.chunk_service import ensure_chunks
 from app.services.llm_service import (
@@ -196,7 +196,7 @@ async def _vector_hits(
     try:
         has_vectors = await db.scalar(
             text(
-                "SELECT 1 FROM document_chunks WHERE file_id = ANY(:ids) "
+                "SELECT 1 FROM file_chunks WHERE file_id = ANY(:ids) "
                 "AND embedding IS NOT NULL LIMIT 1"
             ),
             {"ids": file_ids},
@@ -215,7 +215,7 @@ async def _vector_hits(
             await db.execute(
                 text(
                     "SELECT file_id, chunk_index, content, embedding <=> CAST(:q AS vector) AS dist "
-                    "FROM document_chunks WHERE file_id = ANY(:ids) AND embedding IS NOT NULL "
+                    "FROM file_chunks WHERE file_id = ANY(:ids) AND embedding IS NOT NULL "
                     "ORDER BY dist LIMIT :k"
                 ),
                 {"q": literal, "ids": file_ids, "k": k},
@@ -252,9 +252,9 @@ async def retrieve(
     ids = list(names)
     rows = (
         await db.execute(
-            select(DocumentChunk.file_id, DocumentChunk.chunk_index, DocumentChunk.content)
-            .where(DocumentChunk.file_id.in_(ids))
-            .order_by(DocumentChunk.file_id, DocumentChunk.chunk_index)
+            select(FileChunk.file_id, FileChunk.chunk_index, FileChunk.content)
+            .where(FileChunk.file_id.in_(ids))
+            .order_by(FileChunk.file_id, FileChunk.chunk_index)
         )
     ).all()
     chunks = [(r[0], r[1], r[2]) for r in rows]

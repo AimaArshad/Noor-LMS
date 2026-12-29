@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from sqlalchemy import func, select
 
-from app.models.document_chunk import DocumentChunk
+from app.models.file_chunk import FileChunk
 from app.models.file import File
 from app.models.file_extraction import FileExtraction
 from app.services.chunk_service import CHUNK_OVERLAP, CHUNK_SIZE, _split_text, chunk_file_text
@@ -49,10 +49,10 @@ async def test_rechunk_replaces_old_rows_without_duplicates(session_maker) -> No
         assert [c.chunk_index for c in second] == list(range(len(second)))
         assert len(first) == len(second)
         total = await db.scalar(
-            select(func.count()).select_from(DocumentChunk).where(DocumentChunk.file_id == f.id)
+            select(func.count()).select_from(FileChunk).where(FileChunk.file_id == f.id)
         )
         assert total == len(second)
         distinct = await db.scalar(
-            select(func.count(func.distinct(DocumentChunk.chunk_index))).where(DocumentChunk.file_id == f.id)
+            select(func.count(func.distinct(FileChunk.chunk_index))).where(FileChunk.file_id == f.id)
         )
         assert distinct == total

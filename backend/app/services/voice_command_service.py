@@ -240,6 +240,16 @@ def _need_file(intent: str, language: str) -> VoiceCommandResponse:
     )
 
 
+async def _has_page_index(db: AsyncSession, audiobook_id: uuid.UUID) -> bool:
+    """True when the audiobook has OCR/voice-Q&A passages (``document_chunks``)."""
+    from app.models.document_chunk import DocumentChunk
+
+    row = await db.execute(
+        select(DocumentChunk.id).where(DocumentChunk.audiobook_id == audiobook_id).limit(1)
+    )
+    return row.first() is not None
+
+
 async def _summarize_command(
     db: AsyncSession,
     params: dict[str, Any],
@@ -443,6 +453,30 @@ async def _resolve(
 
     if intent == "read_summary":
         return await _read_summary_command(db, params, books, audiobook_id, file_id, language)
+
+    # Player page (an audiobook is open, no study file): answer from the audiobook's own
+    # page index (OCR / voice Q&A). Study tab (file_id given): handled below.
+    if (
+        intent == "ask"
+        and audiobook_id is not None
+        and file_id is None
+        and await _has_page_index(db, audiobook_id)
+    ):
+        ab = _best_book_match(None, None, books, audiobook_id)
+        if ab is None or not params.get("question"):
+            return VoiceCommandResponse(
+                intent=intent,
+                action="none",
+                target=VoiceTarget(),
+                speech="Open a book first, then ask your question.",
+            )
+        return VoiceCommandResponse(
+            intent=intent,
+            action="ask",
+            target=VoiceTarget(audiobook_id=ab.id),
+            speech="One moment.",
+            question=params["question"],
+        )
 
     if intent == "ask":
         return _ask_command(params, text, books, audiobook_id, file_id, language)

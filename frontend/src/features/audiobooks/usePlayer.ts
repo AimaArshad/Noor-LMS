@@ -25,6 +25,11 @@ import {
 const SPEECH_GAP_MS = 1800;
 const WAIT_POLL_MS = 5_000;
 const WAIT_MAX_TRIES = 120; // ~10 minutes
+
+/** Still being built (pages may still be added). */
+function isBuilding(status: string | undefined): boolean {
+  return status === "queued" || status === "extracting" || status === "synthesizing";
+}
 const SAVE_EVERY_MS = 10_000;
 
 const sortSegments = (m?: AudiobookManifest): SegmentInfo[] =>
@@ -56,6 +61,7 @@ export function usePlayer({ audiobookId, manifest, refetchManifest, say }: Optio
   // --- refs (latest values for callbacks / event handlers) -------------------
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const segmentsRef = useRef<SegmentInfo[]>(segments);
+  const statusRef = useRef<string | undefined>(manifest?.status);
   const timelineRef = useRef(timeline);
   const chaptersRef = useRef(chapters);
   const sectionsRef = useRef<SectionNode[]>([]);
@@ -126,7 +132,10 @@ export function usePlayer({ audiobookId, manifest, refetchManifest, say }: Optio
         const m = await refetchRef.current();
         if (m) {
           segmentsRef.current = sortSegments(m);
+          statusRef.current = m.status;
           if (m.status === "failed") return false;
+          // Finished building and this segment never appeared: there is no more audio.
+          if (m.status === "ready" && idx >= segmentsRef.current.length) return false;
         }
       } catch {
         /* keep trying */
@@ -342,6 +351,23 @@ export function usePlayer({ audiobookId, manifest, refetchManifest, say }: Optio
     }
   }, []);
 
+  /**
+   * A question is about to be answered: pause the book and report whether it
+   * was playing (or paused only because the microphone opened), so it can
+   * resume after the answer.
+   */
+  const holdForAnswer = useCallback((): boolean => {
+    const wasPlaying = playingRef.current || resumeAfterListenRef.current;
+    window.clearTimeout(cmdTimerRef.current);
+    resumeAfterListenRef.current = false;
+    tokenRef.current++;
+    loadingRef.current = false;
+    setWaiting(false);
+    audioRef.current?.pause();
+    setPlayingBoth(false);
+    return wasPlaying;
+  }, [setPlayingBoth]);
+
   /** Apply a resolved voice command ({intent, action, target}). */
   const handleCommand = useCallback(
     (cmd: unknown) => {
@@ -404,6 +430,25 @@ export function usePlayer({ audiobookId, manifest, refetchManifest, say }: Optio
       const next = idxRef.current + 1;
       if (next < segmentsRef.current.length) {
         void loadRef.current(next, 0, true);
+      } else if (isBuilding(statusRef.current)) {
+        // Handwritten notes are read page by page: the next page may not exist yet.
+        const token = ++tokenRef.current;
+        const msg = "The next page is still being read. Please wait.";
+        setWaiting(true);
+        setMessage(msg);
+        sayRef.current(msg);
+        void waitUntilReady(next, token).then((ok) => {
+          if (token !== tokenRef.current) return;
+          setWaiting(false);
+          if (ok) {
+            void loadRef.current(next, 0, true);
+          } else {
+            setPlayingBoth(false);
+            setMessage("End of audiobook.");
+            sayRef.current("End of audiobook.");
+            saveRef.current();
+          }
+        });
       } else {
         setPlayingBoth(false);
         setMessage("End of audiobook.");
@@ -434,11 +479,12 @@ export function usePlayer({ audiobookId, manifest, refetchManifest, say }: Optio
       for (const url of cache.values()) URL.revokeObjectURL(url);
       cache.clear();
     };
-  }, [setPlayingBoth]);
+  }, [setPlayingBoth, waitUntilReady]);
 
   // Keep refs in step with the latest render.
   useEffect(() => {
     segmentsRef.current = segments;
+    statusRef.current = manifest?.status;
     timelineRef.current = timeline;
     chaptersRef.current = chapters;
     sectionsRef.current = manifest?.sections ?? [];
@@ -505,6 +551,7 @@ export function usePlayer({ audiobookId, manifest, refetchManifest, say }: Optio
     changeRate,
     goToSeq,
     handleCommand,
+    holdForAnswer,
     pauseForListening,
   };
 }

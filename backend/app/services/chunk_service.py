@@ -8,7 +8,7 @@ import uuid
 from sqlalchemy import delete, func, insert, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.document_chunk import DocumentChunk
+from app.models.file_chunk import FileChunk
 from app.services.text_extraction_service import get_or_extract_text
 
 logger = logging.getLogger("educonnect.chunks")
@@ -50,7 +50,7 @@ def _split_text(text: str, *, size: int = CHUNK_SIZE, overlap: int = CHUNK_OVERL
     return chunks
 
 
-async def chunk_file_text(db: AsyncSession, file_id: uuid.UUID) -> list[DocumentChunk]:
+async def chunk_file_text(db: AsyncSession, file_id: uuid.UUID) -> list[FileChunk]:
     """(Re)build the chunks of a file from its extracted text.
 
     Raises:
@@ -59,21 +59,21 @@ async def chunk_file_text(db: AsyncSession, file_id: uuid.UUID) -> list[Document
     text_ = await get_or_extract_text(db, file_id)
     parts = _split_text(text_)
 
-    await db.execute(delete(DocumentChunk).where(DocumentChunk.file_id == file_id))
+    await db.execute(delete(FileChunk).where(FileChunk.file_id == file_id))
 
     # Core INSERT naming only the real columns: ``embedding`` is omitted, so this works on a
     # database without pgvector (where that column does not exist). The ORM would list every
     # mapped column in a bulk insert and fail there.
     if parts:
         await db.execute(
-            insert(DocumentChunk.__table__),
+            insert(FileChunk.__table__),
             [{"file_id": file_id, "chunk_index": i, "content": part} for i, part in enumerate(parts)],
         )
     await db.commit()
 
     rows = (
         await db.scalars(
-            select(DocumentChunk).where(DocumentChunk.file_id == file_id).order_by(DocumentChunk.chunk_index)
+            select(FileChunk).where(FileChunk.file_id == file_id).order_by(FileChunk.chunk_index)
         )
     ).all()
     return list(rows)
@@ -86,7 +86,7 @@ async def ensure_chunks(db: AsyncSession, file_id: uuid.UUID) -> int:
         ExtractionUnavailableError: the file has no extractable text.
     """
     count = await db.scalar(
-        select(func.count()).select_from(DocumentChunk).where(DocumentChunk.file_id == file_id)
+        select(func.count()).select_from(FileChunk).where(FileChunk.file_id == file_id)
     )
     if count:
         return int(count)
@@ -95,7 +95,7 @@ async def ensure_chunks(db: AsyncSession, file_id: uuid.UUID) -> int:
     return len(rows)
 
 
-async def _embed_best_effort(db: AsyncSession, rows: list[DocumentChunk]) -> None:
+async def _embed_best_effort(db: AsyncSession, rows: list[FileChunk]) -> None:
     """Store embeddings when an embedding model is configured (else keyword search only)."""
     from app.core.config import settings
 
@@ -111,7 +111,7 @@ async def _embed_best_effort(db: AsyncSession, rows: list[DocumentChunk]) -> Non
                 return
             literal = "[" + ",".join(f"{x:.6f}" for x in vec) + "]"
             await db.execute(
-                text("UPDATE document_chunks SET embedding = CAST(:v AS vector) WHERE id = :id"),
+                text("UPDATE file_chunks SET embedding = CAST(:v AS vector) WHERE id = :id"),
                 {"v": literal, "id": row.id},
             )
         await db.commit()
