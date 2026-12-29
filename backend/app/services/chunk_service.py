@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import uuid
 
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import delete, func, insert, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.document_chunk import DocumentChunk
@@ -61,15 +61,22 @@ async def chunk_file_text(db: AsyncSession, file_id: uuid.UUID) -> list[Document
 
     await db.execute(delete(DocumentChunk).where(DocumentChunk.file_id == file_id))
 
-    # ``embedding`` is left unset (not NULL-assigned) so the INSERT works even
-    # where the column does not exist (database without pgvector).
-    rows = [DocumentChunk(file_id=file_id, chunk_index=i, content=part) for i, part in enumerate(parts)]
-    db.add_all(rows)
+    # Core INSERT naming only the real columns: ``embedding`` is omitted, so this works on a
+    # database without pgvector (where that column does not exist). The ORM would list every
+    # mapped column in a bulk insert and fail there.
+    if parts:
+        await db.execute(
+            insert(DocumentChunk.__table__),
+            [{"file_id": file_id, "chunk_index": i, "content": part} for i, part in enumerate(parts)],
+        )
     await db.commit()
 
-    for row in rows:
-        await db.refresh(row)
-    return rows
+    rows = (
+        await db.scalars(
+            select(DocumentChunk).where(DocumentChunk.file_id == file_id).order_by(DocumentChunk.chunk_index)
+        )
+    ).all()
+    return list(rows)
 
 
 async def ensure_chunks(db: AsyncSession, file_id: uuid.UUID) -> int:

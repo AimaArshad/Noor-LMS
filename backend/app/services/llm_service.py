@@ -149,11 +149,18 @@ class OpenAICompatibleClient(BaseLLMClient):
         }
         if json_mode:
             body["response_format"] = {"type": "json_object"}
-        data = await self._post(
-            f"{self._base_url}/chat/completions",
-            json=body,
-            headers={"Authorization": f"Bearer {self._api_key}"},
-        )
+        reasoning = "gpt-oss" in self._model  # reasoning model: keep thinking short, leave room to answer
+        if reasoning:
+            body["reasoning_effort"] = "low"
+            body["max_tokens"] = max_tokens + 800
+        headers = {"Authorization": f"Bearer {self._api_key}"}
+        try:
+            data = await self._post(f"{self._base_url}/chat/completions", json=body, headers=headers)
+        except LLMProviderError as exc:
+            if not (reasoning and "reasoning" in str(exc).lower()):
+                raise
+            body.pop("reasoning_effort", None)
+            data = await self._post(f"{self._base_url}/chat/completions", json=body, headers=headers)
         try:
             text = data["choices"][0]["message"]["content"] or ""
         except (KeyError, IndexError, TypeError) as exc:
@@ -188,7 +195,7 @@ class GeminiClient(BaseLLMClient):
         gen: dict[str, Any] = {"maxOutputTokens": max_tokens, "temperature": temperature}
         if json_mode:
             gen["responseMimeType"] = "application/json"
-        if "2.5-flash" in self._model:
+        if "flash" in self._model:
             # Thinking tokens count against maxOutputTokens; summaries do not need them.
             gen["thinkingConfig"] = {"thinkingBudget": 0}
         body = {
@@ -196,11 +203,14 @@ class GeminiClient(BaseLLMClient):
             "contents": [{"role": "user", "parts": [{"text": user}]}],
             "generationConfig": gen,
         }
-        data = await self._post(
-            f"{self._base_url}/models/{self._model}:generateContent",
-            json=body,
-            headers={"x-goog-api-key": self._api_key},
-        )
+        url = f"{self._base_url}/models/{self._model}:generateContent"
+        try:
+            data = await self._post(url, json=body, headers={"x-goog-api-key": self._api_key})
+        except LLMProviderError as exc:
+            if "thinking" not in str(exc).lower() or "thinkingConfig" not in gen:
+                raise
+            gen.pop("thinkingConfig")  # this model cannot switch thinking off
+            data = await self._post(url, json=body, headers={"x-goog-api-key": self._api_key})
         try:
             candidate = data["candidates"][0]
             parts = candidate.get("content", {}).get("parts", [])

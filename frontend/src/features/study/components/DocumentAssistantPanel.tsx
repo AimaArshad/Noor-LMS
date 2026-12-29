@@ -203,16 +203,11 @@ export function DocumentAssistantView(p: AssistantViewProps) {
           role="group"
           aria-label="Question actions"
         >
-          <Button type="submit" disabled={busy}>
-            Ask
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={p.onAskByVoice}
-            disabled={busy}
-          >
+          <Button type="button" onClick={p.onAskByVoice} disabled={busy}>
             Ask by voice
+          </Button>
+          <Button type="submit" variant="outline" disabled={busy}>
+            Ask
           </Button>
           <Button
             type="button"

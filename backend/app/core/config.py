@@ -108,11 +108,11 @@ class Settings(BaseSettings):
 
     #: Groq (free tier, very fast) — https://console.groq.com/keys
     GROQ_API_KEY: str = ""
-    GROQ_MODEL: str = "llama-3.3-70b-versatile"
+    GROQ_MODEL: str = "openai/gpt-oss-120b"
     GROQ_BASE_URL: str = "https://api.groq.com/openai/v1"
     #: Google Gemini (free tier, 1M-token context) — https://aistudio.google.com/apikey
     GEMINI_API_KEY: str = ""
-    GEMINI_MODEL: str = "gemini-2.5-flash"
+    GEMINI_MODEL: str = "gemini-3.5-flash"
     GEMINI_BASE_URL: str = "https://generativelanguage.googleapis.com/v1beta"
     #: DeepSeek (OpenAI-compatible). Point DEEPSEEK_BASE_URL at OpenRouter
     #: (https://openrouter.ai/api/v1, model "deepseek/deepseek-chat-v3-0324:free") for free use.

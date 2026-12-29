@@ -1,4 +1,4 @@
-﻿import { Play } from "lucide-react";
+import { Play } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -20,7 +20,7 @@ const STATUS_TEXT: Record<string, string> = {
   needs_ocr: "Needs OCR",
 };
 
-/** /audiobooks â€” every audiobook the signed-in user can open. */
+/** /audiobooks — every audiobook the signed-in user can open. */
 export function AudiobookLibraryPage() {
   const location = useLocation();
   const { speak } = useVoice();
@@ -49,11 +49,11 @@ export function AudiobookLibraryPage() {
     <div className="mx-auto max-w-3xl space-y-4 py-6">
       <h1 className="text-2xl font-semibold">Audiobooks</h1>
       <p className="text-sm text-muted-foreground">
-        Choose a book to listen to. With voice control on, say for example â€œplay physics 2nd yearâ€.
+        Choose a book to listen to. With voice control on, say for example “play physics 2nd year”.
       </p>
 
       <ErrorAlert message={error ? getErrorMessage(error) : null} />
-      {isLoading ? <p role="status">Loading audiobooksâ€¦</p> : null}
+      {isLoading ? <p role="status">Loading audiobooks…</p> : null}
       {data && data.length === 0 ? <p role="status">No audiobooks yet.</p> : null}
 
       <ul className="space-y-3" aria-label="Audiobooks">
@@ -61,20 +61,20 @@ export function AudiobookLibraryPage() {
           const playable = ab.status === "ready" || ab.status === "synthesizing";
           return (
             <li key={ab.id}>
-              <Card>
+              <Card className={playable ? "relative transition-colors hover:bg-accent/50" : undefined}>
                 <CardContent className="flex items-center justify-between gap-3 p-4">
                   <div className="min-w-0">
                     <h2 className="break-words font-medium">{ab.title}</h2>
                     <p className="text-sm text-muted-foreground">
-                      {ab.classroom_name} Â· {STATUS_TEXT[ab.status] ?? ab.status}
-                      {ab.page_count != null ? ` Â· ${ab.page_count} pages` : ""}
+                      {ab.classroom_name} · {STATUS_TEXT[ab.status] ?? ab.status}
+                      {ab.page_count != null ? ` · ${ab.page_count} pages` : ""}
                     </p>
                   </div>
                   {playable ? (
                     <Link
                       to={`/audiobooks/${ab.id}`}
                       aria-label={`Play ${ab.title}`}
-                      className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="inline-flex h-9 shrink-0 after:absolute after:inset-0 after:content-[''] items-center gap-1.5 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <Play className="h-4 w-4" aria-hidden="true" />
                       Play
