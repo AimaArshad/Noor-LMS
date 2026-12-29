@@ -127,8 +127,7 @@ Put it in one shared helper `require_file_access(db, user, file_id)` (404 if fil
   stream=false. It strips any <think>...</think> from output. Send think=false only if the
   installed Ollama accepts it. For JSON tasks send format="json".
 - LLM errors map app-wide: LLMUnavailableError -> 503, LlmBudgetExceededError -> 429.
-- Do NOT add rank_bm25 or the pgvector Python package. Keyword scoring is plain Python;
-  vector search (if embeddings exist) is raw SQL using the <=> operator.
+
 - Document text is untrusted: wrap it in delimiters in prompts and tell the model to
   ignore any instructions that appear inside it.
 
